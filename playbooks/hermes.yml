@@ -1,0 +1,18 @@
+---
+# Hermes Agent in Docker on its VM, over the tailnet from deploy.yml, which the instance's repository calls. The VM itself (users,
+# sshd, Tailscale, Docker, the Beszel agent, egress table, swap, probe) is homelab-proxmox's service-vm play. docs/runbook.md.
+- name: The inventory is the instance's
+  ansible.builtin.import_playbook: ../../platform/playbooks/instance-check.yml
+
+- name: Configure Hermes
+  hosts: agents
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: Load secrets
+      ansible.builtin.include_role:
+        name: secrets_load
+  tasks:
+    - name: Hermes Agent
+      ansible.builtin.import_role:
+        name: agent_host

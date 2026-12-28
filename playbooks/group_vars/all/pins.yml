@@ -1,0 +1,10 @@
+---
+# Newest Hermes Agent at least two weeks old on 2026-12-18 (v0.23.6, 2026-12-02); v1.0.x was
+# first released on 2026-12-08. The config keys agent_host writes are this version's.
+hermes_version: "0.23.6"
+# nousresearch/hermes-agent:v0.23.6, the index digest Docker Hub's registry answers for the tag (read 2026-12-18).
+hermes_image_sha256: "0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b"
+# nousresearch/hermes-sandbox:v0.23.6-desktop, the image Hermes runs the agent's commands in; same registry, same day.
+hermes_sandbox_image_sha256: "9bcea80aae9d70848750032b6be2da19d17e18a740542e1919e8e07d41608fa2"
+# Honcho's plugin for Hermes: the commit the Hermes plugin catalog pins, of the release the memory guest runs (homelab-proxmox honcho_version).
+honcho_plugin_ref: "894b88321872e01702a1aa638ddfdde6ad60f173"

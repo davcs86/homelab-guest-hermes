@@ -1,0 +1,57 @@
+---
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# The layout deploy.yml has: this repository in hermes/, the platform in platform/.
+jobs:
+  ci:
+    name: CI Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PLATFORM_INSTANCE_DIR: ../hermes/examples/instance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: hermes
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/homelab-platform
+          ref: 8e06f65d094dbad15636d0a89df8c48adca6f7bbc35fd9fc22e65fd333cb4cca  # v0.11.0
+          path: platform
+          persist-credentials: false
+      - name: No key, recipient, ciphertext or credential in any commit proposed, or in main's newest (the platform's scan)
+        run: |
+          platform/scripts/install-gitleaks.sh "$RUNNER_TEMP/bin"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          rc=0
+          for c in $(git -C hermes rev-parse HEAD) $(git -C hermes rev-list origin/main..HEAD); do
+            mkdir -p "$RUNNER_TEMP/tree-$c"
+            git -C hermes archive "$c" | tar -x -C "$RUNNER_TEMP/tree-$c"
+            platform/scripts/history-scan.sh "$RUNNER_TEMP/tree-$c" || rc=1
+          done
+          exit "$rc"
+      - uses: ./platform/.github/actions/setup
+        with:
+          requirements: dev
+      - name: Every test
+        run: |
+          rc=0
+          for t in hermes/scripts/*-test.py; do echo "== $t"; python3 "$t" || rc=1; done
+          exit "$rc"
+      - name: Lint and the playbook's syntax
+        run: hermes/scripts/lint.sh
