@@ -26,7 +26,7 @@ Settings are in the instance's `inventory/hosts.yml` (group `agents`), secrets i
 
 `agent_container_memory_mib` (optional) sets the memory limit of a tool server's container, `tool-<name>` for each of
 `agent_tool_servers`, in whole MiB. A container it does not name keeps the role's limit (256). Another name (`hermes` too) or a
-value that is no whole number fails **deploy** before it changes the role's files. A changed limit restarts the project.
+value that is no whole number fails the deploy before it changes the role's files. A changed limit restarts the project.
 
 ```yaml
       agent_container_memory_mib: {tool-weather: 128}
@@ -108,7 +108,7 @@ about the VM itself are in `homelab-proxmox` `docs/runbooks/llm-and-agent.md`.
 | `mcp-auth-<name>` | Hermes cannot use that MCP server's token; causes listed below this one are not shown while it stands | sign in again (above) |
 | `memory-unreachable` | the memory guest's API does not answer from the agent VM | the memory guest's own monitor; the policy's grant on 8000 |
 | `job-cloud-pin` | a scheduled job names a provider, model or endpoint other than the local one | `/opt/data/cron/jobs.json` |
-| `mcp-tools-drift` | the managed settings on the VM are not what the last run rendered | run **deploy** |
+| `mcp-tools-drift` | the managed settings on the VM are not what the last run rendered | deploy again (`README.md`) |
 
 ## Updating Hermes
 
