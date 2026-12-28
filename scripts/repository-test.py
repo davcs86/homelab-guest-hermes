@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What the instance's repository relies on: this one deploys only when called, from a ref the caller admits, and holds no
-setting or secret. And what Hermes's memory relies on: a memory guest reached by a name, its key proven first."""
+"""What the instance relies on: this repository deploys nothing and holds no setting or secret; homelab-proxmox's home-play
+runs its play. And what Hermes's memory relies on: a memory guest reached by a name, its key proven first."""
 import ipaddress
 import re
 import subprocess
@@ -19,35 +19,22 @@ def load(path):
     return DataLoader().load_from_file(str(ROOT / path), trusted_as_template=True)
 
 
-class DeploysOnlyWhenCalled(unittest.TestCase):
-    def workflow(self, name):
-        doc = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
-        return doc.pop(True), doc["jobs"]          # YAML reads the key `on` as true
-
-    def test_only_the_called_workflow_names_an_environment_or_a_secret(self):
+class CodeOnly(unittest.TestCase):
+    def test_no_workflow_names_an_environment_or_a_secret_or_can_be_called(self):
         for f in sorted((ROOT / ".github/workflows").iterdir()):
-            on, jobs = self.workflow(f.name)
-            text = yaml.safe_dump(jobs)
-            if "environment" in text or "secrets." in text:
-                self.assertEqual((f.name, list(on)), ("deploy.yml", ["workflow_call"]))
-
-    def test_a_ref_the_caller_does_not_admit_ends_before_the_environment(self):
-        _, jobs = self.workflow("deploy.yml")
-        first = jobs["inputs"]["steps"][0]
-        self.assertEqual(jobs["run"]["needs"], "inputs")
-        self.assertNotIn("environment", jobs["inputs"])
-        self.assertNotIn("secrets.", yaml.safe_dump(jobs["inputs"]))
-
-        def admits(ref):
-            env = {"REF": ref, "ALLOWED_REFS": "refs/heads/main", "PATH": "/usr/bin:/bin"}
-            return subprocess.run(["bash", "-e", "-c", first["run"]], env=env, capture_output=True).returncode == 0
-        self.assertTrue(admits("refs/heads/main"))
-        for ref in ("refs/heads/mainx", "refs/heads/feature/main", "refs/tags/main", "refs/pull/1/merge", ""):
-            self.assertFalse(admits(ref), ref)
+            doc = yaml.safe_load(f.read_text())
+            with self.subTest(f.name):
+                self.assertNotIn("workflow_call", doc[True])        # YAML reads the key `on` as true
+                self.assertEqual(re.findall(r"environment:|secrets\b", yaml.safe_dump(doc["jobs"])), [])
 
     def test_no_setting_or_secret_is_kept_here(self):
         tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual([f for f in tracked if re.match(r"(inventory|secrets|nodes|policy)/|\.sops|.*\.sops\.", f)], [])
+
+    def test_the_play_runs_from_home_plays_layout(self):
+        """home-play checks this repository out at code/, beside platform/, and runs playbooks/<playbook>.yml."""
+        first = yaml.safe_load((ROOT / "playbooks/hermes.yml").read_text())[0]
+        self.assertEqual(first["ansible.builtin.import_playbook"], "../../platform/playbooks/instance-check.yml")
 
 
 class Memory(unittest.TestCase):

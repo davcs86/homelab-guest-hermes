@@ -1,7 +1,7 @@
 # homelab-guest-hermes
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) on its own VM: the Ansible role, its tests and evals, and the workflow that
-deploys it. Code only: the settings, the secrets and every deploy belong to the instance's repository (its config repository).
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) on its own VM: the Ansible role, its tests and its evals. Code only: the
+settings, the secrets and every deploy belong to the instance's repository (its config repository).
 
 | Here | Elsewhere |
 |---|---|
@@ -13,22 +13,26 @@ How Hermes is set up, its memory, tool servers, evals and what a red probe means
 
 ## Deploying
 
-The instance's repository calls `.github/workflows/deploy.yml` at one commit of this one:
+The instance's repository calls `homelab-proxmox`'s `home-play.yml` and names one commit of this one:
 
 ```yaml
 jobs:
   hermes:
     permissions:
       contents: read
-    uses: <owner>/homelab-guest-hermes/.github/workflows/deploy.yml@<full commit SHA>
+    uses: <owner>/homelab-proxmox/.github/workflows/home-play.yml@<full commit SHA>
     with:
-      mode: ${{ inputs.mode }}     # check, then converge
-      site: pve                    # the environment proxmox-pve: NODE_SSH_KEY, SOPS_AGE_SSH_PRIVATE_KEY
-      host: hermes                 # secrets/nodes/<site>/guests/<host>.sops.yaml
       platform_repository: <owner>/homelab-platform
       platform_ref: <full commit SHA>
+      environment: proxmox-<site>
+      site: <site>
+      mode: ${{ inputs.mode }}     # check, then converge
+      host: hermes                 # its secrets: secrets/nodes/<site>/guests/hermes.sops.yaml
+      playbook: hermes
+      code_repository: <owner>/homelab-guest-hermes
+      code_ref: <full commit SHA>
     secrets: inherit
 ```
 
-A change is a pull request here, then one that moves that commit in the instance. Nothing here can deploy by itself: `scripts/repository-test.py`
-fails on a second workflow with a secret or an environment, and on a settings or secrets file.
+A change is a pull request here, then one that moves `code_ref` in the instance. Nothing here can deploy:
+`scripts/repository-test.py` fails on a workflow with a secret or an environment, and on a settings or secrets file.
