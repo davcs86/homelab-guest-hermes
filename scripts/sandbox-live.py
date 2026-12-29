@@ -444,7 +444,7 @@ for (const p of fs.readdirSync("/proc").filter(n => +n)) try {
   console.log(kind, status, user);
 } catch {}"""
         print("the browser's processes:", sh("docker", "exec", f"{BOT}-browser", "node", "-e", look).stdout, sep="\n", file=sys.stderr)
-        processes = sh("docker", "top", f"{BOT}-browser", "-eo", "args").stdout
+        processes = sh("docker", "top", f"{BOT}-browser", "-eo", "pid,args").stdout
         self.assertIn("--type=renderer", processes)
         self.assertNotIn("no-sandbox", processes)
 
