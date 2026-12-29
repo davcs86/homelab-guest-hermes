@@ -80,10 +80,14 @@ print("REACH" + json.dumps({"dns": resolves(), **{name: answers(*to) for name, t
 
 
 def sh(*argv, ok=True, **kw):
+    began = time.time()
     try:
         r = subprocess.run([str(a) for a in argv], capture_output=True, text=True, check=False, timeout=240, **kw)
     except subprocess.TimeoutExpired as e:
         raise AssertionError(f"{shlex.join(map(str, argv))[:300]}: no end in 240 s\n{e.stdout}\n{e.stderr}") from None
+    finally:
+        if time.time() - began > 2:
+            print(f"  {time.time() - began:.0f} s: {shlex.join(map(str, argv))[:120]}", file=sys.stderr)
     if ok and r.returncode:
         raise AssertionError(f"{shlex.join(map(str, argv))[:300]}: exit {r.returncode}\n{r.stdout[-1500:]}\n{r.stderr[-3000:]}")
     return r
