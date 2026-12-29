@@ -1,0 +1,32 @@
+---
+# The browser's image: Patchright's own MCP server on Playwright's image, from files/browser. Its tag is the files' hash.
+- name: Folder of the browser's files
+  ansible.builtin.file:
+    path: "{{ agent_host_browser_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The browser's files
+  ansible.builtin.copy:
+    src: "browser/{{ item }}"
+    dest: "{{ agent_host_browser_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [Dockerfile, package.json, package-lock.json, seccomp.json]
+  notify: Restart Hermes
+
+- name: Whether the VM holds the browser's image
+  ansible.builtin.command: docker image inspect --format {{ '{{' }}.Id{{ '}}' }} {{ agent_host_browser_image }}
+  register: _agent_browser_built
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build the browser's image, if the VM lacks it
+  ansible.builtin.command:
+    argv: [docker, build, --quiet, --tag, "{{ agent_host_browser_image }}", "{{ agent_host_browser_dir }}"]
+  when: _agent_browser_built.rc != 0
+  changed_when: true

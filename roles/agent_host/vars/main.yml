@@ -17,9 +17,15 @@ agent_host_mcp: >-
   {%- set _ = out.update({s.name: {'url': 'http://tool-' ~ s.name ~ ':' ~ s.port ~ (s.path | default('/mcp')),
         'tools': {'include': s.tools_include}}}) -%}
   {%- endfor -%}
+  {%- if agent_host_browser -%}
+  {%- set _ = out.update({'web-pages': {'url': 'http://' ~ agent_host_container ~ '-browser:8931/mcp',
+        'tools': {'include': agent_host_browser_tools}}}) -%}
+  {%- endif -%}
   {{ out }}
-# The networks Hermes joins beside its own: the tool servers'.
-agent_host_networks: "{{ [{'key': 'tools', 'name': agent_host_tools_network}] if agent_host_tool_servers else [] }}"
+# The networks Hermes joins beside its own: the tool servers' and the browser's.
+agent_host_networks: >-
+  {{ ([{'key': 'tools', 'name': agent_host_tools_network}] if agent_host_tool_servers else [])
+     + ([{'key': 'browser', 'name': agent_host_container ~ '-browser'}] if agent_host_browser else []) }}
 agent_host_managed_base:
   model:
     provider: "{{ agent_host_local.provider }}"
@@ -124,8 +130,13 @@ agent_host_managed_second:
     docker_shared_container_key: "{{ agent_host_container }}"
 # The Docker networks with a way out, which the bot's table limits. An interface's name has 15 characters, and the VM's own table
 # lets br-* in.
+agent_host_bridge: "br-{{ (agent_host_container | hash('sha256'))[:8] }}"
 agent_host_open_networks: >-
-  {{ [{'name': agent_host_container ~ '-sandbox', 'bridge': 'br-' ~ (agent_host_container | hash('sha256'))[:8] ~ 's'}] if agent_host_sandbox else [] }}
+  {{ ([{'name': agent_host_container ~ '-sandbox', 'bridge': agent_host_bridge ~ 's'}] if agent_host_sandbox else [])
+     + ([{'name': agent_host_container ~ '-web', 'bridge': agent_host_bridge ~ 'w'}] if agent_host_browser else []) }}
+# Hermes and the browser. An internal network alone still gives the VM an address on it.
+agent_host_closed_networks: >-
+  {{ [{'name': agent_host_container ~ '-browser', 'bridge': agent_host_bridge ~ 'b'}] if agent_host_browser else [] }}
 # The same set the VM's own table drops (homelab-proxmox, contained_guest).
 agent_host_nonpublic: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3]
 agent_host_github: ssh://git@ssh.github.com:443    # the VM lets out no port 22
@@ -142,6 +153,16 @@ agent_host_managed_sandbox:
     docker_volumes: ["{{ agent_host_data_dir }}/files:{{ agent_host_sandbox.mount | default('') }}"]
     container_memory: "{{ agent_host_sandbox.memory_mib | default(0) | int }}"
     credential_files: []
+agent_host_limits: "{{ agent_host_discord_allowed_channels | length > 0 or agent_host_browser | length > 0 }}"
+agent_host_managed_limits:
+  plugins:
+    entries:
+      bot-limits:
+        settings:
+          direct_messages: "{{ agent_host_discord_allowed_channels | length == 0 }}"
+agent_host_managed_allowed_channels:
+  discord:
+    allowed_channels: "{{ agent_host_discord_allowed_channels | map('string') | join(',') }}"
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
@@ -149,7 +170,9 @@ agent_host_managed: >-
      | combine(agent_host_managed_super_agent if agent_host_super_agent | bool else {}, recursive=true)
      | combine(agent_host_managed_local_model_only if agent_host_local_model_only | bool else {}, recursive=true)
      | combine(agent_host_managed_second if agent_host_second else {}, recursive=true)
-     | combine(agent_host_managed_sandbox if agent_host_sandbox else {}, recursive=true) }}
+     | combine(agent_host_managed_sandbox if agent_host_sandbox else {}, recursive=true)
+     | combine(agent_host_managed_limits if agent_host_limits else {}, recursive=true)
+     | combine(agent_host_managed_allowed_channels if agent_host_discord_allowed_channels else {}, recursive=true) }}
 # Honcho's plugin reads this file; mounted read-only over Hermes's home, where the agent could otherwise rewrite it.
 agent_host_memory_aliases: >-
   {%- set out = {} -%}

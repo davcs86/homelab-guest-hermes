@@ -39,6 +39,8 @@
     agent_discord_free_response_channels: "{{ agent_second_bot.agent_discord_free_response_channels }}"
     agent_discord_ignored_channels: "{{ agent_second_bot.agent_discord_ignored_channels }}"
     agent_discord_thread_require_mention: "{{ agent_second_bot.agent_discord_thread_require_mention }}"
+    agent_discord_allowed_channels: "{{ agent_second_bot.agent_discord_allowed_channels }}"
+    agent_browser: "{{ agent_second_bot.agent_browser }}"
     agent_memory_people: "{{ agent_second_bot.agent_memory_people }}"
     agent_memory_family: "{{ agent_second_bot.agent_memory_family }}"
     agent_sandbox: "{{ agent_second_bot.agent_sandbox }}"
@@ -74,7 +76,8 @@
           {{ agent_second_bot | list | difference(['name', 'agent_model', 'agent_disabled_toolsets', 'agent_extra_toolsets', 'agent_skills',
              'agent_mcp_servers', 'agent_local_model_only', 'agent_super_agent', 'agent_discord_allowed_users', 'agent_discord_home_channel',
              'agent_discord_admins', 'agent_discord_auto_thread', 'agent_discord_free_response_channels', 'agent_discord_ignored_channels',
-             'agent_discord_thread_require_mention', 'agent_memory_people', 'agent_memory_family', 'agent_sandbox', 'agent_lan_resolver']) }}
+             'agent_discord_thread_require_mention', 'agent_memory_people', 'agent_memory_family', 'agent_sandbox', 'agent_lan_resolver',
+             'agent_browser', 'agent_discord_allowed_channels']) }}
 
     # An older probe merges the bots' files: the first bot could be down under a verdict of ok. In a check the VM's play wrote nothing yet.
     - name: The VM's probe checks each bot by itself (else converge the VM with a newer homelab-proxmox)

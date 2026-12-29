@@ -39,6 +39,40 @@
   changed_when: false
   when: agent_host_local_model_only | bool and not ansible_check_mode
 
+# Hermes's own steps for a message and a tool call. A plugin that did not load would let both through.
+- name: The bot answers no direct message, and its browser opens web pages only
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-", "{{ 'channels' if agent_host_discord_allowed_channels else 'all' }}"]
+    stdin: |
+      import sys
+      from types import SimpleNamespace as New
+      from hermes_cli.plugins import discover_plugins, get_pre_tool_call_block_message as refused, invoke_hook
+      discover_plugins()
+      def skipped(chat_type):
+          answers = invoke_hook("pre_gateway_dispatch", event=New(source=New(chat_type=chat_type)), gateway=None, session_store=None)
+          return any(isinstance(a, dict) and a.get("action") == "skip" for a in answers)
+      assert skipped("dm") == (sys.argv[1] == "channels"), "a direct message"
+      assert not skipped("group"), "a channel's message is dropped"
+      for tool in ("mcp__web_pages__browser_navigate", "mcp__web_pages__browser_tabs"):
+          assert refused(tool, {"url": "javascript:1"}), tool + " takes a javascript: address"
+          assert not refused(tool, {"url": "https://example.com/"}), tool + " refuses a web page"
+  changed_when: false
+  when: agent_host_limits | bool and not ansible_check_mode
+
+- name: Hermes reaches the browser, and has the tools the role lists and no other
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-", "{{ agent_host_browser_tools | join(',') }}"]
+    stdin: |
+      import sys
+      from tools.mcp.discovery import discover_mcp_tools
+      got = {n for n in discover_mcp_tools() if n.startswith("mcp__web_pages__")}
+      want = {"mcp__web_pages__" + n for n in sys.argv[1].split(",")}
+      sys.exit(None if got == want else f"the browser's tools are {sorted(got)}")
+  changed_when: false
+  when: agent_host_browser | length > 0 and not ansible_check_mode
+
 - name: Super-agent is loaded and finds nothing wrong with this Hermes
   ansible.builtin.command:
     argv: [docker, exec, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", "{{ agent_host_container }}",

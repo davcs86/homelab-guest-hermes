@@ -43,6 +43,29 @@ services:
       timeout: 10s
       retries: 3
       start_period: 180s
+{% if agent_host_browser %}
+  {{ agent_host_container }}-browser:
+    image: {{ agent_host_browser_image }}
+    container_name: {{ agent_host_container }}-browser
+    # Its own sandbox stays on: without the filter below, or without --sandbox, a page's code runs beside the server.
+    command: [--browser, chromium, --sandbox, --headless, --isolated, --no-webmcp, --block-service-workers, --output-dir, /tmp/out,
+              --host, 0.0.0.0, --port, "8931", --allowed-hosts, "{{ agent_host_container }}-browser:8931"]
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    environment:
+      HOME: /tmp
+    cap_drop: [ALL]
+    # Chromium's sandbox calls chroot in a user namespace of its own; Docker's filter lets that through only for a container with this.
+    cap_add: [SYS_CHROOT]
+    security_opt: ["no-new-privileges:true", "seccomp={{ agent_host_browser_dir }}/seccomp.json"]
+    mem_limit: {{ agent_host_browser.memory_mib }}m
+    memswap_limit: {{ agent_host_browser.memory_mib }}m
+    pids_limit: 512
+    dns: ["{{ agent_host_lan_resolver }}"]
+    networks: [browser, web]
+{% endif %}
 {% if agent_host_networks %}
 networks:
 {% for n in agent_host_networks %}
@@ -50,4 +73,9 @@ networks:
     name: {{ n.name }}
     external: true
 {% endfor %}
+{% if agent_host_browser %}
+  web:
+    name: {{ agent_host_container }}-web
+    external: true
+{% endif %}
 {% endif %}

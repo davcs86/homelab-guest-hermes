@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The plugins the inventory turns on. local-model-only: no turn on another model, and no cloud key in the container.
+bot-limits: no direct message to a bot with a list of channels, and no address in the browser but a web page's.
 super-agent: the archive is the pin's, it governs Discord, and it leaves every call the calendar block refuses refused.
 
 The archive comes from SUPER_AGENT_ARCHIVE when set, else from GitHub at the pinned commit."""
@@ -14,6 +15,7 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 from ansible.parsing.dataloader import DataLoader
@@ -88,6 +90,11 @@ class Context:
         """Not what these tests look at."""
 
 
+class Broken(dict):
+    def get(self, *_):
+        raise OSError
+
+
 PINS = yaml.safe_load((ROOT / "playbooks/group_vars/all/pins.yml").read_text())
 
 
@@ -110,14 +117,55 @@ class LocalModelOnly(unittest.TestCase):
 
     def test_a_setting_that_cannot_be_read_refuses_every_model(self):
         """Hermes logs a hook that raises and lets the turn run."""
-        class Broken(dict):
-            def get(self, *_):
-                raise OSError
         self.assertEqual(self.answer(Broken(), "example-model:9b")["action"], "block")
 
     def test_the_cloud_key_is_in_the_container_only_without_it(self):
         self.assertNotIn("cloud-key", environment())
         self.assertIn("OPENROUTER_API_KEY=cloud-key", environment(agent_local_model_only=False).splitlines())
+
+
+class BotLimits(unittest.TestCase):
+    CHANNEL = {"agent_discord_allowed_channels": ["100000000000000003"]}
+    BROWSER = {"agent_browser": {"memory_mib": 1024}}
+
+    def hooks(self, settings):
+        ctx = Context(settings)
+        plugin(ROLE / "files/bot-limits", "bot_limits").register(ctx)
+        return ctx.hooks
+
+    def settings(self, **inventory):
+        return managed(**inventory)["plugins"]["entries"]["bot-limits"]["settings"]
+
+    def test_a_bot_with_channels_answers_no_direct_message(self):
+        for inventory, dm in ((self.CHANNEL, {"action": "skip"}), (self.BROWSER, None), ({**self.CHANNEL, **self.BROWSER}, {"action": "skip"})):
+            hook = self.hooks(self.settings(**inventory))["pre_gateway_dispatch"]
+            for kind, wanted in (("dm", dm), ("a new kind", dm), ("group", None), ("channel", None), ("thread", None)):
+                got = hook(event=SimpleNamespace(source=SimpleNamespace(chat_type=kind)), gateway=None, session_store=None)
+                self.assertEqual(got and {"action": got["action"]}, wanted, (inventory, kind))
+
+    def test_an_error_of_its_own_drops_the_message(self):
+        dm = SimpleNamespace(source=SimpleNamespace(chat_type="dm"))
+        for settings, event in ((Broken(), dm), ({}, dm), ({}, None), ({"direct_messages": "false"}, dm), ({"direct_messages": True}, SimpleNamespace())):
+            self.assertEqual(self.hooks(settings)["pre_gateway_dispatch"](event=event)["action"], "skip")
+
+    def test_the_browser_opens_web_pages_only(self):
+        hook = self.hooks({})["pre_tool_call"]
+        for tool in ("mcp__web_pages__browser_navigate", "mcp__web_pages__browser_tabs"):
+            for url in ("javascript:alert(1)", " javascript:1", "JavaScript:1", "file:///etc/passwd", "data:text/html,x", "about:blank", "example.com",
+                        "chrome://version", "httpx://a", ["https://example.com/"], 7):
+                answer = hook(tool_name=tool, args={"url": url}, session_id="s")
+                self.assertEqual((answer["action"], bool(answer["message"])), ("block", True), url)     # Hermes ignores one without a message
+            for url in ("https://example.com/", "HTTP://example.com"):
+                self.assertIsNone(hook(tool_name=tool, args={"url": url}, session_id="s"))
+        for args in ({"action": "list"}, {"action": "list", "url": ""}, {"action": "list", "url": None}, {}):
+            self.assertIsNone(hook(tool_name="mcp__web_pages__browser_tabs", args=args))
+        self.assertEqual(hook(tool_name="mcp__web_pages__browser_navigate", args=None)["action"], "block")
+        self.assertIsNone(hook(tool_name="web_extract", args={"url": "example.com"}))
+
+    def test_the_name_it_looks_for_is_the_one_hermes_gives_the_browsers_tools(self):
+        server = next(n for n, s in managed(**self.BROWSER)["mcp_servers"].items() if "-browser:" in s["url"])
+        module = plugin(ROLE / "files/bot-limits", "bot_limits")
+        self.assertEqual(module.BROWSER, f"mcp__{server.replace('-', '_')}__")
         for env in (environment(), environment(agent_local_model_only=False)):
             self.assertIn("DISCORD_BOT_TOKEN=discord-token", env.splitlines())
 
