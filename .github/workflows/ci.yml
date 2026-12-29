@@ -19,7 +19,7 @@ jobs:
   ci:
     name: CI Gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       PLATFORM_INSTANCE_DIR: ../hermes/examples/instance
     steps:
@@ -55,3 +55,6 @@ jobs:
           exit "$rc"
       - name: Lint and the playbook's syntax
         run: hermes/scripts/lint.sh
+      - name: A second bot's sandbox on a real Docker (the VM's release and settings)
+        # As root, so that the runner cannot stop it: it ends itself.
+        run: sudo env "PATH=$PATH" SANDBOX_LIVE=1 timeout --kill-after=10 1080 python3 -u hermes/scripts/sandbox-live.py

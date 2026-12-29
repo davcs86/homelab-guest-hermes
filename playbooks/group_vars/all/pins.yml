@@ -12,3 +12,5 @@ honcho_plugin_ref: "894b88321872e01702a1aa638ddfdde6ad60f173"
 # SHA-256 is of GitHub's archive of it (codeload.github.com, read 2026-12-28).
 super_agent_plugin_ref: "8745abce903a75a75a40ea6a15522eeeb80d378f"
 super_agent_plugin_sha256: "9ee8903cbb9796cd0afd9764b781c1026b4b152ac12d52abceab86560b7c20d3"
+# GitHub's Ed25519 host key, the same on ssh.github.com:443: the fingerprint it publishes (api.github.com/meta, read 2026-12-29).
+github_ssh_host_key_sha256: "+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"

@@ -8,6 +8,13 @@ Wants=network-online.target
 Wants=tools.service
 After=tools.service
 {% endif %}
+{% if agent_host_sandbox %}
+Requires={{ agent_host_container }}-net.service
+Wants={{ agent_host_container }}-data.service
+After={{ agent_host_container }}-net.service {{ agent_host_container }}-data.service
+# What it writes into an empty folder would keep the repository's files out for good.
+AssertPathExists={{ agent_host_data_dir }}/git/synced
+{% endif %}
 
 [Service]
 Type=oneshot
@@ -16,6 +23,9 @@ ExecStartPre=/bin/sh -c 'docker ps -aq --filter label=hermes-agent=1{% if agent_
 {% if agent_host_tool_servers %}
 ExecStartPre=/bin/sh -c 'docker network inspect {{ agent_host_tools_network }} >/dev/null 2>&1 || docker network create {{ agent_host_tools_network }}'
 {% endif %}
+{% for n in agent_host_open_networks %}
+ExecStartPre=/usr/local/sbin/agent-network {{ n.name }} {{ n.bridge }}
+{% endfor %}
 ExecStartPre=-/usr/local/sbin/hermes-config-guard {{ agent_host_home }}/config.yaml {{ agent_host_config_copies }}
 ExecStart=/usr/bin/docker compose -f {{ agent_host_project_dir }}/compose.yaml up -d --remove-orphans
 ExecStop=/usr/bin/docker compose -f {{ agent_host_project_dir }}/compose.yaml down

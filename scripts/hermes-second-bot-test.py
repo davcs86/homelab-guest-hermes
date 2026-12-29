@@ -22,6 +22,8 @@ MAP = {"name": "helperbot", "agent_model": "other-model:4b", "agent_discord_allo
        "agent_discord_home_channel": "100000000000000008", "agent_memory_people": [{"name": "sam", "discord": "100000000000000009"}]}
 # The label Hermes 0.23.6 gives the sandboxes of a bot with this docker_shared_container_key.
 LABEL = "hermes-profile=helperbot-843bd265aef3"
+SANDBOX = {"agent_lan_resolver": "192.0.2.1", "agent_sandbox": {
+    "repo": "example/tool", "commit": "0" * 40, "dockerfile": "homelab/Dockerfile", "mount": "/work", "data_repo": "example/tool-data", "memory_mib": 2048}}
 
 
 def load(path):
@@ -60,13 +62,15 @@ def task(name, file="verify"):
 def files(host, second=False):
     """Every file the role renders for a bot, by its path on the VM."""
     out = {}
-    for t in [*tasks("main"), *tasks("memory")]:
+    asked = (host.get("agent_second_bot", {}) if second else host).get("agent_sandbox")
+    for t in [*tasks("main"), *tasks("memory"), *(tasks("sandbox") if asked else [])]:
         spec = t.get("ansible.builtin.template") or t.get("ansible.builtin.copy") or {}
-        if "dest" not in spec or not ("content" in spec or str(spec["src"]).endswith(".j2")):
-            continue
-        engine = templar(host, second, **t.get("vars", {}))
-        source = spec["content"] if "content" in spec else trust_as_template((ROLE / "templates" / spec["src"]).read_text())
-        out[engine.template(spec["dest"])] = engine.template(source, overrides={"trim_blocks": True})
+        for item in t.get("loop", [None]) if isinstance(t.get("loop", []), list) else []:
+            engine = templar(host, second, **t.get("vars", {}), item=item)
+            if "dest" not in spec or not ("content" in spec or str(engine.template(spec["src"])).endswith(".j2")):
+                continue
+            source = spec["content"] if "content" in spec else trust_as_template((ROLE / "templates" / engine.template(spec["src"])).read_text())
+            out[engine.template(spec["dest"])] = engine.template(source, overrides={"trim_blocks": True})
     return out
 
 
@@ -193,6 +197,128 @@ class Files(unittest.TestCase):
         self.assertEqual(found, ["compose.yaml.j2: - {{ agent_host_user_dir }}:/opt/data"])
 
 
+class Sandbox(unittest.TestCase):
+    maxDiff = None
+    host = {**HOST, "agent_second_bot": {**MAP, **SANDBOX}}
+
+    def test_without_it_nothing_of_it_is_there(self):
+        for host, second in ((HOST, False), (WITH_SECOND, False), (WITH_SECOND, True), (self.host, False)):
+            text = "\n".join(f"{p}\n{t}" for p, t in files(host, second).items())
+            for word in ("-net", "-data", "sandboxes.slice", "docker_network: true", 'restart: "no"', "nft_tables"):
+                self.assertNotIn(word, text)
+            self.assertIn("docker_volumes: []", text)
+        self.assertEqual(files(self.host), files(WITH_SECOND))
+
+    def test_what_it_adds_to_the_bots_files(self):
+        plain, own = files(WITH_SECOND, True), files(self.host, True)
+        self.assertEqual({p: changes(plain[p], own[p]) for p in plain if plain[p] != own[p]}, {
+            "/etc/helperbot-managed/config.yaml": [
+                "+  container_memory: 2048", "+  credential_files: []", "-  docker_extra_args: []", "+  docker_extra_args:",
+                "+  - --network=helperbot-sandbox", "+  - --dns=192.0.2.1", "+  - --cgroup-parent=helperbot-sandboxes.slice",
+                "-  docker_image: nousresearch/hermes-sandbox:v0.23.6-desktop@sha256:9bcea80aae9d70848750032b6be2da19d17e18a740542e1919e8e07d41608fa2",
+                "+  docker_image: homelab-sandbox/helperbot:" + "0" * 40, "-  docker_network: false", "+  docker_network: true",
+                "-  docker_volumes: []", "+  docker_volumes:", "+  - /opt/helperbot-data/files:/work"],
+            "/etc/homelab/probe.d/helperbot.json": [
+                '+    "data_sync": {', '+        "minutes": 60,', '+        "stamp": "/opt/helperbot-data/git/synced"', "+    },",
+                '+    "nft_tables": [', '+        "agent-helperbot"', "+    ],"],
+            "/etc/systemd/system/helperbot.service": [
+                "+Requires=helperbot-net.service", "+Wants=helperbot-data.service", "+After=helperbot-net.service helperbot-data.service",
+                "+# What it writes into an empty folder would keep the repository's files out for good.",
+                "+AssertPathExists=/opt/helperbot-data/git/synced",
+                "+ExecStartPre=/usr/local/sbin/agent-network helperbot-sandbox br-843bd265s"],
+            "/opt/helperbot-compose/compose.yaml": [
+                "-    restart: unless-stopped",
+                "+    # With any other policy Docker starts it after a crash of the VM without asking the unit, which waits for the network rule.",
+                '+    restart: "no"', "+      # The same path as on the VM: Hermes looks there for a file a command made, to send it to the chat.",
+                "+      - /opt/helperbot-data/files:/opt/helperbot-data/files:ro"]})
+        self.assertEqual(set(own) - set(plain), {
+            "/etc/homelab/helperbot-net.nft",
+            *(f"/etc/systemd/system/helperbot-{u}" for u in ("net.service", "data.service", "data.timer", "sandboxes.slice"))})
+
+    def refused(self, second=True, resolver="192.0.2.1", drop=(), **change):
+        sandbox = {k: v for k, v in {**SANDBOX["agent_sandbox"], **change}.items() if k not in drop}
+        there = {"agent_lan_resolver": resolver, "agent_sandbox": sandbox}
+        engine = templar({**HOST, "agent_second_bot": {**MAP, **there}} if second else {**HOST, **there}, second)
+        check = task("A sandbox of the instance's own is a second bot's and is described in full", "main")
+        self.assertEqual(held(check["when"], engine), [True])
+        return not all(held(check["ansible.builtin.assert"]["that"], engine))
+
+    def test_a_sandbox_that_is_not_described_in_full_is_refused(self):
+        self.assertFalse(self.refused())
+        self.assertTrue(self.refused(second=False))
+        self.assertTrue(self.refused(resolver=""))
+        for key in SANDBOX["agent_sandbox"]:
+            with self.subTest(key):
+                self.assertTrue(self.refused(drop=(key,)))
+        for key, value in (("repo", "https://github.com/example/tool"), ("commit", "main"), ("commit", "0" * 39), ("dockerfile", "../Dockerfile"),
+                           ("dockerfile", "/etc/passwd"), ("mount", "work"), ("mount", "/root"), ("mount", "/opt"), ("mount", "/work:rw"),
+                           ("data_repo", "example/tool data"), ("memory_mib", 0), ("memory_mib", "2g"), ("network", "host")):
+            with self.subTest((key, value)):
+                self.assertTrue(self.refused(**{key: value}))
+        check = task("A sandbox of the instance's own is a second bot's and is described in full", "main")
+        self.assertEqual(held(check["when"], templar(WITH_SECOND, True)), [False])
+
+    def test_an_old_probe_is_refused(self):
+        look = next(t for t in SECOND_PLAY["pre_tasks"] if "watches the sandbox" in t["name"])
+        self.assertEqual(look["ansible.builtin.command"]["argv"], ["grep", "-qF", "def data_sync(", "/usr/local/sbin/homelab-probe"])
+        self.assertEqual([all(held(look["when"], templar(h, True, ansible_check_mode=False))) for h in (self.host, WITH_SECOND)], [True, False])
+
+    def test_the_image_built_here_is_not_pulled(self):
+        look = task("Images the VM holds", "main")
+        for host, wanted in ((WITH_SECOND, 2), (self.host, 1)):
+            images = templar(host, True).template(look["loop"])
+            self.assertEqual((len(images), images[0].split(":")[0]), (wanted, "nousresearch/hermes-agent"))
+
+    def test_a_changed_rule_is_loaded_before_anything_after_it_can_fail(self):
+        names = [t["name"] for t in tasks("sandbox")]
+        load_it = tasks("sandbox")[names.index("The rule holds from now on and from every boot")]["ansible.builtin.systemd_service"]
+        for changed, state in ((True, "reloaded"), (False, "started")):
+            self.assertEqual(templar(self.host, True, _agent_net_rule={"changed": changed}).template(load_it["state"]), state)
+        self.assertLess(names.index("The rule holds from now on and from every boot"), names.index("The image and the data, from GitHub"))
+        main = [t["name"] for t in tasks("main")]
+        # GitHub may refuse a key: the probe's file must be there by then, or the VM's whole verdict is probe-config.
+        self.assertLess(main.index("What the VM's probe checks of Hermes"), main.index("The bot's own sandbox"))
+        self.assertLess(main.index("The bot's own sandbox"), main.index("The unit that starts it"))
+
+    def test_a_host_key_with_another_fingerprint_is_not_taken(self):
+        spec = next(t for t in tasks("sandbox") if "GitHub's host key" in t["name"])["ansible.builtin.shell"]
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for name in ("theirs", "another"):
+                subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", d / name], check=True)
+            pin = subprocess.run(["ssh-keygen", "-lf", d / "theirs.pub"], capture_output=True, text=True, check=True).stdout.split()[1][7:]
+            scan, known = d / "ssh-keyscan", d / "known_hosts"
+
+            def run(shown):
+                scan.write_text(f"#!/bin/sh\necho scanned >> {d}/log\n" + (f"echo \"[ssh.github.com]:443 $(cat {d / shown})\"\n" if shown else "exit 1\n"))
+                scan.chmod(0o755)
+                ran = subprocess.run([spec["executable"], "-c", spec["cmd"]], capture_output=True, text=True, check=False,
+                                     env={"PATH": f"{d}:/usr/bin:/bin", "FILE": str(known), "PIN": pin})
+                return ran.returncode, ran.stdout.strip()
+            for shown in ("another.pub", None):
+                self.assertEqual((run(shown), known.exists()), ((1, ""), False))
+            self.assertEqual(run("theirs.pub"), (0, "changed"))
+            self.assertIn((d / "theirs.pub").read_text().split()[1], known.read_text())
+            self.assertEqual((run("theirs.pub"), len((d / "log").read_text().split())), ((0, ""), 3))
+            known.write_text(f"[ssh.github.com]:443 {(d / 'another.pub').read_text()}")
+            self.assertEqual(run("theirs.pub"), (0, "changed"))
+            self.assertEqual([f.name for f in d.glob("known_hosts*")], ["known_hosts"])
+
+    def test_the_network_script(self):
+        with tempfile.TemporaryDirectory() as d:
+            docker, log = Path(d) / "docker", Path(d) / "log"
+            for held_bridge, code, made in ((None, 0, True), ("br-1s", 0, False), ("br-2s", 1, False), ("", 1, False)):
+                there = "exit 1" if held_bridge is None else f"echo '{held_bridge}'; exit 0"
+                docker.write_text(f'#!/bin/sh\n[ "$2" = inspect ] && {{ {there}; }}\necho "$@" > {log}\n')
+                docker.chmod(0o755)
+                log.unlink(missing_ok=True)
+                ran = subprocess.run([ROLE / "files/agent-network", "a-net", "br-1s", "--internal"], env={"PATH": f"{d}:/usr/bin:/bin"},
+                                     capture_output=True, check=False)
+                self.assertEqual((ran.returncode, log.exists()), (code, made), held_bridge)
+                if made:
+                    self.assertEqual(log.read_text(), "network create --opt com.docker.network.bridge.name=br-1s --internal a-net\n")
+
+
 class Deploy(unittest.TestCase):
     def test_a_unit_that_would_remove_other_sandboxes_than_its_bots_fails(self):
         check = task("The unit's filter is the label this bot's sandboxes get")
@@ -221,7 +347,8 @@ class Deploy(unittest.TestCase):
         for host, second, reads in ((HOST, False, True), (WITH_SECOND, False, False), (WITH_SECOND, True, True)):
             self.assertEqual(held(read["when"], templar(host, second, ansible_check_mode=False)), [reads])
         for cause, failed in (("ok", False), ("mcp-auth-staging", False), ("helperbot-mcp-auth-staging", False),
-                              ("helperbot-hermes", True), ("hermes", True), ("probe-config", True)):
+                              ("helperbot-data-sync-stale", False), ("helperbot-network-rule", True), ("helperbot-hermes", True),
+                              ("hermes", True), ("probe-config", True)):
             verdict = {"content": base64.b64encode(f"1700000000 {cause}\n".encode()).decode()}
             self.assertEqual(held(read["failed_when"], templar(WITH_SECOND, True, _agent_verdict=verdict)), [failed], cause)
 
@@ -231,7 +358,7 @@ class Deploy(unittest.TestCase):
         names = [t["name"] for t in main]
         unit, end = names.index("The unit that starts it"), names.index("A check of a bot the VM does not have yet ends here")
         early = [t["ansible.builtin.include_tasks"] for t in main[:end] if "ansible.builtin.include_tasks" in t]
-        self.assertEqual(early, ["memory.yml", "tools.yml"])
+        self.assertEqual(early, ["memory.yml", "tools.yml", "sandbox.yml"])
         flushes = [f for f in early if any(t.get("ansible.builtin.meta") == "flush_handlers" for t in tasks(f[:-4]))]
         self.assertEqual(flushes, ["tools.yml"])
         self.assertEqual(held(main[names.index("Hermes's tool servers")]["when"], templar(WITH_SECOND, True)), [False])
