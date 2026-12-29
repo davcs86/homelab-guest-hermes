@@ -28,7 +28,8 @@ agent_host_sandbox_lifetime_seconds: 300
 agent_host_disabled_toolsets: "{{ agent_disabled_toolsets | default(['browser', 'cronjob', 'vision']) }}"
 # agent_extra_toolsets (inventory): toolsets Hermes leaves off by default (kanban, ...), added to Discord's and the shell's.
 agent_host_extra_toolsets: "{{ agent_extra_toolsets | default([]) }}"
-agent_host_web_search_backend: ddgs
+# Not ddgs: Hermes's image does not hold that package, so every search fails.
+agent_host_web_search_backend: firecrawl
 agent_host_web_extract_backend: firecrawl
 agent_host_discord_require_mention: true
 # Hermes's own defaults; the inventory's agent_discord_* of the same names change them.
