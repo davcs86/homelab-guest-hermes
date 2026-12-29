@@ -69,7 +69,7 @@
       from tools.mcp.discovery import discover_mcp_tools
       got = {n for n in discover_mcp_tools() if n.startswith("mcp__web_pages__")}
       want = {"mcp__web_pages__" + n for n in sys.argv[1].split(",")}
-      sys.exit("" if got == want else f"the browser's tools are {sorted(got)}")
+      sys.exit(None if got == want else f"the browser's tools are {sorted(got)}")
   changed_when: false
   when: agent_host_browser | length > 0 and not ansible_check_mode
 

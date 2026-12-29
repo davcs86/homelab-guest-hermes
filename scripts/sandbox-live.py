@@ -237,6 +237,15 @@ class Live(unittest.TestCase):
         sh("nft", "-f", "-", input=HOMELAB)
         wait("the model's guest answers the VM", lambda: sh("curl", "-sfm2", f"http://{LLM}:11434/", ok=False).returncode == 0)
 
+    @staticmethod
+    def networks():
+        """As the bot's unit makes them, before the bot's first start."""
+        lines = Path(f"/etc/systemd/system/{BOT}.service").read_text().splitlines()
+        made = [line.removeprefix("ExecStartPre=") for line in lines if "/agent-network " in line]
+        assert len(made) == 3, made
+        for command in made:
+            sh(*shlex.split(command))
+
     def hermes(self, code, *argv, user="0"):
         """Python in the bot's own container: its settings, networks and mounts, as the role wrote them."""
         r = sh("docker", "compose", "-f", COMPOSE, "run", "--rm", "-T", "-u", user, "-e", f"HOME=/opt/{BOT}", "-w", "/opt/hermes",
@@ -295,7 +304,7 @@ print("ANSWER" + json.dumps(answer))
             sh("systemctl", "daemon-reload")
 
     def test_3_what_a_command_reaches(self):
-        sh("/usr/local/sbin/agent-network", f"{BOT}-sandbox", BRIDGE)
+        self.networks()
         gateway = json.loads(sh("docker", "network", "inspect", f"{BOT}-sandbox").stdout)[0]["IPAM"]["Config"][0]["Gateway"]
         sh("docker", "run", "-d", "--rm", "--name", "neighbour", "--network", f"{BOT}-sandbox", "--entrypoint", "python3", self.agent_image,
            "-m", "http.server", "8000")
@@ -323,7 +332,7 @@ print("ANSWER" + json.dumps(answer))
         self.assertEqual(reach(), {k: k in ("dns", "public") for k in everything})
 
     def test_4_limits_mounts_and_a_file_for_the_chat(self):
-        sh("/usr/local/sbin/agent-network", f"{BOT}-sandbox", BRIDGE)
+        self.networks()
         answer, out = self.in_sandbox("umask; echo cv > /work/cv.pdf; cat /sys/fs/cgroup/memory.max; ls /work", then="""
 info = json.loads(docker("inspect", sandbox))[0]
 answer["host"] = {k: info["HostConfig"][k] for k in ("Memory", "CgroupParent", "NetworkMode", "Dns", "Privileged", "CapDrop")}
