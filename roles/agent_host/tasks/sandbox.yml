@@ -9,7 +9,7 @@
     group: root
     mode: "0644"
     validate: /usr/sbin/nft -c -f %s
-  notify: Load the bot's network rule
+  register: _agent_net_rule
 
 - name: The units of the rule, the memory limit and the sync
   ansible.builtin.template:
@@ -36,11 +36,12 @@
     mode: "0755"
   loop: [agent-network, agent-data-sync]
 
+# Not a handler: a deploy that fails further down would leave a changed rule unloaded, and the next one would not see a change.
 - name: The rule holds from now on and from every boot
   ansible.builtin.systemd_service:
     name: "{{ agent_host_container }}-net.service"
     enabled: true
-    state: started
+    state: "{{ 'reloaded' if _agent_net_rule is changed else 'started' }}"
     daemon_reload: true
   when: not ansible_check_mode
 
