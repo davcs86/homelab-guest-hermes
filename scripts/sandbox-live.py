@@ -102,7 +102,8 @@ def wait(what, until, seconds=60):
 
 
 def running():
-    return BOT in sh("docker", "ps", "--format", "{{.Names}}", ok=False).stdout.split()
+    """`docker ps` also lists one that Docker keeps restarting."""
+    return sh("docker", "inspect", "-f", "{{.State.Status}}", BOT, ok=False).stdout.strip() == "running"
 
 
 def install_docker():
@@ -178,7 +179,7 @@ class Live(unittest.TestCase):
         # Its own command would look for Discord; what starts it, and with which policy, stays the role's.
         compose = yaml.safe_load(COMPOSE.read_text())
         cls.wanted = json.loads(json.dumps(compose))
-        compose["services"][BOT]["entrypoint"] = ["sleep", "infinity"]
+        compose["services"][BOT] |= {"entrypoint": ["sleep", "infinity"], "command": []}
         COMPOSE.write_text(yaml.safe_dump(compose))
 
     @classmethod
@@ -275,6 +276,7 @@ print("ANSWER" + json.dumps(answer))
            "-m", "http.server", "8000")
         self.addCleanup(sh, "docker", "rm", "-f", "neighbour", ok=False)
         neighbour = json.loads(sh("docker", "inspect", "neighbour").stdout)[0]["NetworkSettings"]["Networks"][f"{BOT}-sandbox"]["IPAddress"]
+        wait("the neighbour answers", lambda: sh("curl", "-sfm2", f"http://{neighbour}:8000/", ok=False).returncode == 0)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("1.1.1.1", 53))
             own = s.getsockname()[0]
@@ -286,7 +288,9 @@ print("ANSWER" + json.dumps(answer))
         def reach():
             answer, out = self.in_sandbox(command)
             self.assertIn("REACH", answer["output"], out)
-            return json.loads(answer["output"].split("REACH")[1].splitlines()[0])
+            seen = json.loads(answer["output"].split("REACH")[1].splitlines()[0])
+            print("a command reaches:", seen, file=sys.stderr)
+            return seen
         everything = {"dns": True, **dict.fromkeys(targets, True)}
         sh("nft", "delete", "table", "inet", TABLE)
         self.assertEqual(reach(), everything, "without the rule: otherwise the next look proves nothing")
@@ -325,7 +329,7 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
         self.assertEqual(sh("git", "-C", REPOS / "example/tool-data.git", "show", "main:theirs/a.md").stdout, "a\n")
 
     def test_5_a_key_that_may_only_read_fails_the_sync(self):
-        self.allow(f"git-upload-pack {REPOS}/example/tool-data.git")
+        self.allow('case $SSH_ORIGINAL_COMMAND in git-upload-pack*) git-shell -c "$SSH_ORIGINAL_COMMAND" ;; *) echo read only >&2; exit 1 ;; esac')
         self.addCleanup(self.allow, "git-shell -c \"$SSH_ORIGINAL_COMMAND\"")
         self.assertNotEqual(sh("systemctl", "start", f"{BOT}-data.service", ok=False).returncode, 0)
 
@@ -348,6 +352,7 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
     def crash(self):
         """Docker, containerd and the bot's processes die at once, as in a crash of the VM; Docker then starts again."""
         pid = int(sh("docker", "inspect", "-f", "{{.State.Pid}}", BOT).stdout)
+        self.assertGreater(pid, 1, "0 would be this test's own group, and with it CI's runner")
         sh("systemctl", "kill", "-s", "KILL", "docker.service", "containerd.service")
         os.kill(pid, signal.SIGKILL)
         time.sleep(3)
