@@ -35,13 +35,15 @@ agent_host_discord_require_mention: true
 agent_host_discord_thread_require_mention: "{{ agent_discord_thread_require_mention | default(false) }}"
 agent_host_discord_auto_thread: "{{ agent_discord_auto_thread | default(true) }}"
 agent_host_discord_free_response_channels: "{{ agent_discord_free_response_channels | default([]) }}"
-# Channels it never answers in, mentioned or not: another bot's.
+# Channels it never answers in, mentioned or not: another bot's; or every one ("*"), which leaves direct messages.
 agent_host_discord_ignored_channels: "{{ agent_discord_ignored_channels | default([]) }}"
 # agent_discord_allowed_channels (inventory): the only channels it answers in; then it answers no direct message either.
 agent_host_discord_allowed_channels: "{{ agent_discord_allowed_channels | default([]) }}"
 # agent_discord_admins (inventory): who may run every slash command and approve the agent's commands; the others then get only the ones below.
 agent_host_discord_admins: "{{ agent_discord_admins | default([]) }}"
 agent_host_discord_user_commands: [new, stop]
+# agent_environment_hint (inventory): text Hermes adds to its instructions, for what is in the bot's sandbox and how to use it.
+agent_host_environment_hint: "{{ agent_environment_hint | default('') }}"
 # agent_local_model_only (inventory): no turn runs on another model, and Hermes gets no OpenRouter key.
 agent_host_local_model_only: "{{ agent_local_model_only | default(false) }}"
 # agent_super_agent (inventory): the plugin super-agent governs the Discord chats. Its own 60 and 120 seconds would cut off

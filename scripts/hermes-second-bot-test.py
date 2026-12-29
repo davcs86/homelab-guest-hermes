@@ -247,6 +247,32 @@ class Browser(unittest.TestCase):
             self.assertTrue(refused(browser, agent_browser=value), value)
 
 
+class DirectMessagesAndHint(unittest.TestCase):
+    HINT = "A tool is in /opt/tool.\nRead: /opt/tool/README.md first.\n"
+
+    def settings(self, **change):
+        return yaml.safe_load(files({**HOST, "agent_second_bot": {**MAP, **SANDBOX, **change}}, True)["/etc/helperbot-managed/config.yaml"])
+
+    def test_every_channel_ignored_leaves_direct_messages(self):
+        settings = self.settings(agent_discord_ignored_channels=["*"], agent_browser={"memory_mib": 1024})
+        self.assertEqual(settings["discord"]["ignored_channels"], "*")
+        self.assertNotIn("allowed_channels", settings["discord"])
+        self.assertEqual(settings["discord"]["allow_from"], MAP["agent_discord_allowed_users"])
+        self.assertIs(settings["plugins"]["entries"]["bot-limits"]["settings"]["direct_messages"], True)
+
+    def test_an_ignored_channel_is_an_id_or_every_one(self):
+        check = task("The inventory and the guest's secrets hold what Hermes needs", "main")["ansible.builtin.assert"]["that"]
+        for channels, good in ((["*"], True), (["100000000000000005"], True), (["**"], False), (["general"], False), (["*", "x"], False)):
+            engine = templar({**HOST, "agent_second_bot": {**MAP, "agent_discord_ignored_channels": channels}}, True)
+            self.assertEqual(all(held(check, engine)), good, channels)
+
+    def test_the_hint_is_added_as_written_and_changes_nothing_else(self):
+        with_hint, without = self.settings(agent_environment_hint=self.HINT), self.settings()
+        self.assertEqual(with_hint["agent"].pop("environment_hint"), self.HINT)
+        self.assertEqual(with_hint, without)
+        self.assertNotIn("environment_hint", without["agent"])
+
+
 class Sandbox(unittest.TestCase):
     maxDiff = None
     host = {**HOST, "agent_second_bot": {**MAP, **SANDBOX}}
