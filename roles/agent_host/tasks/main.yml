@@ -326,7 +326,7 @@
   ansible.builtin.include_tasks: memory_plugin.yml
   when: agent_host_memory == 'honcho'
 
-- name: Hermes creates no calendar event
+- name: Hermes creates no calendar event, or none with guests
   ansible.builtin.include_tasks: no_calendar_events.yml
 
 - name: The plugins the inventory turns on

@@ -1,0 +1,6 @@
+---
+name: sends-nothing
+version: 1.0.0
+description: "Connected apps: reads mail and calendars, writes mail drafts, creates events without guests, refuses every other call."
+provides_hooks:
+  - pre_tool_call

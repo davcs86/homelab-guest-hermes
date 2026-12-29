@@ -19,7 +19,23 @@
           assert refused(name, {}), name + " is not refused"
       assert not refused("connectors__googlecalendar__EVENTS_LIST", {}), "reading the calendar is refused"
   changed_when: false
-  when: not ansible_check_mode
+  when: not agent_host_sends_nothing | bool and not ansible_check_mode
+
+# The same policy step. The names are the apps' own, as Hermes composes them.
+- name: Hermes sends nothing, invites nobody, and still writes drafts and events without guests
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-"]
+    stdin: |
+      from hermes_cli.plugins import get_pre_tool_call_block_message as refused
+      event, guest = {"summary": "Example"}, {"attendees": ["someone@example.com"]}
+      for name, args in (("gmail__SEND_EMAIL", {}), ("gmail__SEND_DRAFT", {}), ("googlecalendar__PATCH_EVENT", {}), ("example__ANYTHING", {}),
+                         ("googlecalendar__CREATE_EVENT", {**event, **guest})):
+          assert refused("connectors__" + name, args), name + " is not refused"
+      for name in ("gmail__FETCH_EMAILS", "gmail__CREATE_EMAIL_DRAFT", "googlecalendar__EVENTS_LIST", "googlecalendar__CREATE_EVENT"):
+          assert not refused("connectors__" + name, event), name + " is refused"
+  changed_when: false
+  when: agent_host_sends_nothing | bool and not ansible_check_mode
 
 # The policy step of a turn, which calls no model. A plugin that did not load would let any model through.
 - name: Hermes answers with the local model and no other

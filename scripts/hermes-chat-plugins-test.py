@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The plugins the inventory turns on. local-model-only: no turn on another model, and no cloud key in the container.
 bot-limits: no direct message to a bot with a list of channels, and no address in the browser but a web page's.
+sends-nothing: in connected apps it reads, writes drafts and creates events without guests, and nothing else.
 super-agent: the archive is the pin's, it governs Discord, and it leaves every call the calendar block refuses refused.
 
 The archive comes from SUPER_AGENT_ARCHIVE when set, else from GitHub at the pinned commit."""
@@ -122,6 +123,75 @@ class LocalModelOnly(unittest.TestCase):
     def test_the_cloud_key_is_in_the_container_only_without_it(self):
         self.assertNotIn("cloud-key", environment())
         self.assertIn("OPENROUTER_API_KEY=cloud-key", environment(agent_local_model_only=False).splitlines())
+
+
+class SendsNothing(unittest.TestCase):
+    def setUp(self):
+        ctx = Context({})
+        plugin(ROLE / "files/sends-nothing", "sends_nothing").register(ctx)
+        self.hook = ctx.hooks["pre_tool_call"]
+
+    def blocked(self, name, args=None):
+        answer = self.hook(tool_name=name, args={} if args is None else args, session_id="s")
+        if answer is None:
+            return False
+        self.assertEqual(answer["action"], "block")
+        self.assertTrue(answer["message"])      # Hermes ignores a block without a message
+        return True
+
+    def test_nothing_is_sent_and_nobody_invited(self):
+        """What the two apps offered on 2026-12-29 and could send a mail, invite, share, or change something."""
+        for app, tools in (("gmail", "SEND_EMAIL SEND_DRAFT REPLY_TO_THREAD FORWARD_MESSAGE CREATE_FILTER UPDATE_VACATION_SETTINGS PATCH_SEND_AS "
+                                     "UPDATE_SEND_AS IMPORT_MESSAGE INSERT_MESSAGE DELETE_MESSAGE MOVE_TO_TRASH BATCH_MODIFY_MESSAGES DELETE_DRAFT"),
+                           ("googlecalendar", "QUICK_ADD PATCH_EVENT UPDATE_EVENT DELETE_EVENT EVENTS_MOVE EVENTS_IMPORT BATCH_EVENTS "
+                                              "REMOVE_ATTENDEE ACL_INSERT ACL_PATCH ACL_UPDATE CLEAR_CALENDAR CALENDARS_DELETE EVENTS_WATCH")):
+            for tool in tools.split():
+                for name in (f"{app}__{tool}", f"{app}__{app.upper()}_{tool}", f"{app.title()}__{tool.lower()}"):
+                    self.assertTrue(self.blocked("connectors__" + name), name)
+
+    def test_an_event_has_no_guests(self):
+        create, event = "connectors__googlecalendar__CREATE_EVENT", {"summary": "Call", "start_datetime": "2030-01-01T10:00:00", "timezone": "UTC"}
+        for more in ({}, {"attendees": []}, {"attendees": None, "eventType": "default", "guestsCanModify": False}, {"send_updates": "all"},
+                     {"start_date": "2030-01-01", "end_date": "2030-01-02", "reminders": {"useDefault": True}, "calendar_id": "primary"}):
+            self.assertFalse(self.blocked(create, {**event, **more}), more)
+            self.assertFalse(self.blocked("connectors__googlecalendar__GOOGLECALENDAR_CREATE_EVENT", {**event, **more}), more)
+        for more in ({"attendees": ["someone@example.com"]}, {"attendees": "someone@example.com"}, {"Attendees": ["someone@example.com"]},
+                     {"attendees": [{"email": "someone@example.com"}]}, {"guests": ["someone@example.com"]}, {"eventType": "outOfOffice"},
+                     {"outOfOfficeProperties": {"autoDeclineMode": "declineAllConflictingInvitations"}}, {"something_new": 1}):
+            self.assertTrue(self.blocked(create, {**event, **more}), more)
+        self.assertEqual(self.hook(tool_name=create)["action"], "block")
+        self.assertEqual(self.hook(tool_name=create, args="summary")["action"], "block")
+        self.assertTrue(self.blocked("mobile_calendar_create", event))
+
+    def test_it_takes_the_place_of_the_block_on_every_event(self):
+        """In one step before one restart, and only where the inventory says so: a bot is never without one of the two."""
+        tasks = load("roles/agent_host/tasks/chat_plugins.yml")
+        loop = next(t for t in tasks if t["name"].startswith("Hermes's list of enabled plugins"))["loop"]
+        lone = next(t for t in load("roles/agent_host/tasks/no_calendar_events.yml") if "It is in Hermes's list" in t["name"])
+        for inventory, new in (({}, False), ({"agent_sends_nothing": False}, False), ({"agent_sends_nothing": True}, True)):
+            wanted = {i["name"]: str(i["wanted"]) == "True" for i in templar(**inventory).template(loop)}
+            self.assertEqual((wanted["sends-nothing"], wanted["no-calendar-events"]), (new, not new), inventory)
+            self.assertIs(templar(**inventory).evaluate_conditional(lone["when"]), not new)
+        self.assertLess([i["name"] for i in loop].index("sends-nothing"), [i["name"] for i in loop].index("no-calendar-events"))
+
+    def test_one_app_does_not_open_another(self):
+        """Hermes asks the gateway for `<APP>_<TOOL>` first, then for `<TOOL>` as it stands."""
+        for name in ("gmail__GOOGLECALENDAR_CREATE_EVENT", "googlecalendar__GMAIL_SEND_EMAIL", "googlecalendar__FETCH_EMAILS", "gmail__EVENTS_LIST"):
+            self.assertTrue(self.blocked("connectors__" + name), name)
+
+    def test_an_unknown_app_tool_or_name_is_refused(self):
+        for name in ("connectors__outlook__SEND_EMAIL", "connectors__googledrive__ADD_FILE_SHARING_PREFERENCE", "connectors__gmail__SOMETHING_NEW",
+                     "connectors__gmail", "connectors____", None):
+            self.assertTrue(self.blocked(name), name)
+
+    def test_reading_and_drafts_work(self):
+        for name in ("gmail__FETCH_EMAILS", "gmail__GMAIL_FETCH_EMAILS", "gmail__CREATE_EMAIL_DRAFT", "gmail__UPDATE_DRAFT",
+                     "googlecalendar__EVENTS_LIST", "googlecalendar__GOOGLECALENDAR_FIND_EVENT"):
+            self.assertFalse(self.blocked("connectors__" + name), name)
+
+    def test_other_tools_are_left_alone(self):
+        for name in ("memory", "tool_call", "manage_connections", "terminal", "mcp__web_pages__browser_navigate"):
+            self.assertFalse(self.blocked(name), name)
 
 
 class BotLimits(unittest.TestCase):

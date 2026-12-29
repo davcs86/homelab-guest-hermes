@@ -9,7 +9,7 @@ After=network-online.target
 Type=oneshot
 ExecStart=/usr/local/sbin/agent-data-sync {{ agent_host_data_dir }} {{ agent_host_github }}/{{ agent_host_sandbox.data_repo }}.git {{ agent_host_container }}
 Environment="GIT_SSH_COMMAND={{ agent_host_ssh }} -i {{ agent_host_keys_dir }}/data"
-TimeoutStartSec=5min
+TimeoutStartSec=2min
 UMask=0022
 TemporaryFileSystem=/:ro
 BindReadOnlyPaths=/usr /bin /sbin /lib -/lib64 -/etc/alternatives /etc/ld.so.cache /etc/passwd /etc/group /etc/nsswitch.conf /etc/hosts /etc/resolv.conf

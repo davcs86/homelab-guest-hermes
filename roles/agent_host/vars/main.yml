@@ -143,8 +143,10 @@ agent_host_closed_networks: >-
 # The same set the VM's own table drops (homelab-proxmox, contained_guest).
 agent_host_nonpublic: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3]
 agent_host_github: ssh://git@ssh.github.com:443    # the VM lets out no port 22
+# A connection can die while the VM's networks change, and the bot's start waits for the sync.
 agent_host_ssh: >-
   /usr/bin/ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+  -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3
   -o UserKnownHostsFile={{ agent_host_keys_dir }}/known_hosts
 agent_host_managed_sandbox:
   terminal:
