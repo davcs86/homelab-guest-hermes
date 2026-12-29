@@ -10,19 +10,36 @@ agent cannot change them. What the role fixes:
 
 | Setting | Value | Why |
 |---|---|---|
-| model, every auxiliary task, cron | the local model on the LLM guest, no fallback provider | nothing leaves for a cloud model unless a person switches a chat session with `/model` |
+| model, every auxiliary task, cron | the local model on the LLM guest, no fallback provider | nothing leaves for a cloud model unless a person switches a chat session with `/model`; with `agent_local_model_only`, not even then |
 | terminal | Docker backend, the pinned sandbox image, no network, nothing mounted or persisted | commands the agent runs see no secret, no LAN and no internet |
-| approvals | manual; denied when nobody is there (cron, unattended) | a person approves each command in Discord |
+| approvals | manual; denied when nobody is there (cron, unattended) | a person approves each command in Discord; with `agent_discord_admins`, only one of them |
 | skills | `write_approval: true`, no bundled skills | every skill the agent writes waits for `/skills approve`; the role fails on a skill the inventory does not list |
 | toolsets off | `browser`, `cronjob`, `vision` | the agent does not schedule itself or drive a browser |
-| Discord | `allow_from` the listed user IDs, mention required, strangers ignored | only the owner's account is answered |
+| Discord | `allow_from` the listed user IDs, mention required, strangers ignored | only the accounts the inventory lists are answered |
 | API server, web app | off; no published port | nothing listens |
 | MCP servers | each with OAuth and a fixed tool list (`tools.include`) | a server that grows a tool does not hand it to the agent |
 
 Settings are in the instance's `inventory/hosts.yml` (group `agents`), secrets in its
 `secrets/nodes/<site>/guests/<host>.sops.yaml` (the owner edits it with `sops`):
-`hermes_discord_bot_token`, `hermes_openrouter_api_key` (used only by a session a person switches with `/model`) and
-`hermes_honcho_api_key`.
+`hermes_discord_bot_token`, `hermes_openrouter_api_key` (used only by a session a person switches with `/model`; not needed
+with `agent_local_model_only`) and `hermes_honcho_api_key`.
+
+Who may use it, where, and with what (all optional):
+
+| Inventory setting | Effect |
+|---|---|
+| `agent_discord_free_response_channels: ["*"]` | It answers every message of the listed users in every channel it can see, without a mention. A thread counts as its channel; `agent_discord_thread_require_mention: true` still asks for a mention there |
+| `agent_discord_ignored_channels` | Channels it never answers in, mentioned or not: another bot's |
+| `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
+| `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
+| `agent_super_agent: true` | The plugin `hermes-super-agent`, at `pins.yml`'s commit, governs the Discord chats |
+
+**Super-agent** hands long work to background subagents and keeps a ledger of it in
+`/opt/data/plugin-data/super-agent/ledger.db`: goals, summaries and file names, for 7 days, so the VM's backups hold them too. It
+gives each subagent the family memory and the person's last messages. It has no network access of its own and no tool. With one
+model slot a subagent and a chat still wait for each other. Its status:
+`docker exec -u <uid> hermes hermes super-agent status`. Read a new version's code and its licence before moving the pin: versions
+after `v0.2.6` are not under the MIT licence.
 
 `agent_container_memory_mib` (optional) sets the memory limit of a tool server's container, `tool-<name>` for each of
 `agent_tool_servers`, in whole MiB. A container it does not name keeps the role's limit (256). Another name (`hermes` too) or a

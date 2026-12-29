@@ -21,6 +21,36 @@
   changed_when: false
   when: not ansible_check_mode
 
+# The policy step of a turn, which calls no model. A plugin that did not load would let any model through.
+- name: Hermes answers with the local model and no other
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-", "{{ agent_model }}"]
+    stdin: |
+      import sys
+      from hermes_cli.plugins import discover_plugins, invoke_hook
+      discover_plugins()
+      def refused(model):
+          answers = invoke_hook("pre_llm_call", session_id="", turn_id="", user_message="", conversation_history=[],
+                                is_first_turn=True, model=model, platform="")
+          return any(isinstance(a, dict) and a.get("action") == "block" for a in answers)
+      assert not refused(sys.argv[1]), "the local model is refused"
+      assert refused("example/cloud-model"), "another model is not refused"
+  changed_when: false
+  when: agent_host_local_model_only | bool and not ansible_check_mode
+
+- name: Super-agent is loaded and finds nothing wrong with this Hermes
+  ansible.builtin.command:
+    argv: [docker, exec, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", "{{ agent_host_container }}",
+           hermes, super-agent, status, --json]
+  register: _agent_super_agent_status
+  changed_when: false
+  failed_when: >-
+    _agent_super_agent_status.rc != 0
+    or (_agent_super_agent_status.stdout | from_json).settings.governed_platforms.value != ['discord']
+    or (_agent_super_agent_status.stdout | from_json).host_issues | length > 0
+  when: agent_host_super_agent | bool and not ansible_check_mode
+
 - name: The container publishes no port
   ansible.builtin.command: docker port {{ agent_host_container }}
   register: _agent_ports

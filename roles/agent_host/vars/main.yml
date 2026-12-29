@@ -77,6 +77,13 @@ agent_host_managed_base:
     auto_thread: "{{ agent_host_discord_auto_thread | bool }}"
     free_response_auto_thread: false
     free_response_channels: "{{ agent_host_discord_free_response_channels | map('string') | join(',') }}"
+    ignored_channels: "{{ agent_host_discord_ignored_channels | map('string') | join(',') }}"
+    # Hermes keeps one list for DMs and one for channels; an empty admin list leaves every command to everybody it answers.
+    allow_admin_from: "{{ agent_host_discord_admins | map('string') | list }}"
+    group_allow_admin_from: "{{ agent_host_discord_admins | map('string') | list }}"
+    user_allowed_commands: "{{ agent_host_discord_user_commands }}"
+    group_user_allowed_commands: "{{ agent_host_discord_user_commands }}"
+    require_admin_for_exec_approval: "{{ agent_host_discord_admins | length > 0 }}"
   group_sessions_per_user: true
   mcp_servers: "{{ agent_host_mcp }}"
 # Honcho is each person's memory. Hermes's own MEMORY.md and USER.md belong to the profile, so everybody shares them:
@@ -91,10 +98,30 @@ agent_host_managed_toolsets:
   platform_toolsets:
     cli: "{{ ['hermes-cli'] + agent_host_extra_toolsets }}"
     discord: "{{ ['hermes-discord'] + agent_host_extra_toolsets }}"
+agent_host_managed_super_agent:
+  delegation:
+    gateway_mode: background
+    max_iterations: 90
+  plugins:
+    entries:
+      super-agent:
+        allow_gateway_injection: true
+        settings:
+          governed_platforms: [discord]
+          turn_soft_seconds: "{{ agent_host_super_agent_turn_soft_seconds | int }}"
+          turn_hard_seconds: "{{ agent_host_super_agent_turn_hard_seconds | int }}"
+agent_host_managed_local_model_only:
+  plugins:
+    entries:
+      local-model-only:
+        settings:
+          model: "{{ agent_model }}"
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
-     | combine(agent_host_managed_toolsets if agent_host_extra_toolsets | length > 0 else {}) }}
+     | combine(agent_host_managed_toolsets if agent_host_extra_toolsets | length > 0 else {})
+     | combine(agent_host_managed_super_agent if agent_host_super_agent | bool else {}, recursive=true)
+     | combine(agent_host_managed_local_model_only if agent_host_local_model_only | bool else {}, recursive=true) }}
 # Honcho's plugin reads this file; mounted read-only over Hermes's home, where the agent could otherwise rewrite it.
 agent_host_memory_aliases: >-
   {%- set out = {} -%}

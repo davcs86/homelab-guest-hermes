@@ -1,0 +1,92 @@
+---
+# Plugins the inventory turns on: super-agent (third-party, at pins.yml's commit) and local-model-only (this repository's).
+- name: Whether the VM holds super-agent at its pin
+  ansible.builtin.stat:
+    path: "{{ agent_host_home }}/plugins/super-agent/.homelab-{{ super_agent_plugin_ref }}"
+  register: _agent_super_agent
+  when: agent_host_super_agent | bool
+
+- name: Super-agent at its pin
+  when: agent_host_super_agent | bool and not _agent_super_agent.stat.exists
+  block:
+    - name: Its archive, refused when its SHA-256 is not the pin's
+      ansible.builtin.get_url:
+        url: "https://codeload.github.com/JerryLiu369/hermes-super-agent/tar.gz/{{ super_agent_plugin_ref }}"
+        dest: "/var/cache/hermes-super-agent-{{ super_agent_plugin_ref }}.tar.gz"
+        checksum: "sha256:{{ super_agent_plugin_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: No file of another version stays
+      ansible.builtin.file:
+        path: "{{ agent_host_home }}/plugins/super-agent"
+        state: absent
+
+    - name: The plugin's folder, which the agent cannot write
+      ansible.builtin.file:
+        path: "{{ agent_host_home }}/plugins/super-agent"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The plugin's files
+      ansible.builtin.unarchive:
+        src: "/var/cache/hermes-super-agent-{{ super_agent_plugin_ref }}.tar.gz"
+        dest: "{{ agent_host_home }}/plugins/super-agent"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "u=rwX,go=rX"
+        extra_opts: [--strip-components=2, "hermes-super-agent-{{ super_agent_plugin_ref }}/super-agent"]
+      when: not ansible_check_mode
+      notify: Restart Hermes
+
+    - name: The version it holds
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ agent_host_home }}/plugins/super-agent/.homelab-{{ super_agent_plugin_ref }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: The folder of the plugin that refuses other models
+  ansible.builtin.file:
+    path: "{{ agent_host_home }}/plugins/local-model-only"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The plugin that refuses other models
+  ansible.builtin.copy:
+    src: "local-model-only/{{ item }}"
+    dest: "{{ agent_host_home }}/plugins/local-model-only/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [plugin.yaml, __init__.py]
+  notify: Restart Hermes
+
+- name: Hermes's list of enabled plugins holds those the inventory turns on, and only those
+  ansible.builtin.lineinfile:
+    path: "{{ agent_host_home }}/config.yaml"
+    insertafter: "^  enabled:$"
+    line: "    - {{ item.name }}"
+    state: "{{ 'present' if item.wanted | bool else 'absent' }}"
+  loop:
+    - {name: super-agent, wanted: "{{ agent_host_super_agent }}"}
+    - {name: local-model-only, wanted: "{{ agent_host_local_model_only }}"}
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart Hermes
+
+- name: The guard holds a copy with those lines
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/hermes-config-guard, "{{ agent_host_home }}/config.yaml", "{{ agent_host_config_copies }}"]
+  when: not ansible_check_mode
+  changed_when: false
+
+- name: Restart Hermes with them now
+  ansible.builtin.meta: flush_handlers

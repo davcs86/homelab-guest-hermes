@@ -8,9 +8,11 @@
       - agent_discord_allowed_users is defined and agent_discord_allowed_users | length > 0
       - agent_discord_allowed_users | map('string') | reject('match', '^[0-9]{15,22}$') | list | length == 0
       - agent_discord_home_channel is defined and agent_discord_home_channel | string is match('^[0-9]{15,22}$')
-      - agent_discord_free_response_channels | default([]) | map('string') | reject('match', '^[0-9]{15,22}$') | list | length == 0
+      - agent_host_discord_free_response_channels | map('string') | reject('match', '^([0-9]{15,22}|[*])$') | list | length == 0
+      - agent_host_discord_ignored_channels | map('string') | reject('match', '^[0-9]{15,22}$') | list | length == 0
+      - agent_host_discord_admins | map('string') | difference(agent_discord_allowed_users | map('string') | list) | length == 0
       - edge_secrets.hermes_discord_bot_token | default('') | length > 0
-      - edge_secrets.hermes_openrouter_api_key | default('') | length > 0
+      - agent_host_local_model_only | bool or edge_secrets.hermes_openrouter_api_key | default('') | length > 0
       - agent_mcp_servers | default([]) | rejectattr('name', 'match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
       - agent_mcp_servers | default([]) | rejectattr('url', 'match', '^https://') | list | length == 0
       - agent_host_tool_servers | rejectattr('name', 'match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
@@ -23,7 +25,8 @@
       {{ inventory_hostname }} needs, in the inventory: agent_llm_host (the LLM guest's tailnet name), agent_model
       (a model it serves), agent_discord_allowed_users and agent_discord_home_channel (Discord IDs), agent_mcp_servers with
       plain names and https URLs, agent_tool_servers each with a name, a GitHub repo, a 40-character commit, a port and
-      tools_include; and in the guest's secrets file: hermes_discord_bot_token and hermes_openrouter_api_key (docs/runbook.md)
+      tools_include, agent_discord_admins among agent_discord_allowed_users; and in the guest's secrets file:
+      hermes_discord_bot_token and, without agent_local_model_only, hermes_openrouter_api_key (docs/runbook.md)
     quiet: true
   no_log: true
 
@@ -231,6 +234,9 @@
 
 - name: Hermes creates no calendar event
   ansible.builtin.include_tasks: no_calendar_events.yml
+
+- name: The plugins the inventory turns on
+  ansible.builtin.include_tasks: chat_plugins.yml
 
 - name: Behaviour checks of the memory rules, run by hand
   ansible.builtin.include_tasks: evals.yml

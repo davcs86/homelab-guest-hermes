@@ -1,0 +1,6 @@
+---
+name: local-model-only
+version: 1.0.0
+description: "Ends a turn on any model but the one the deploy names, before anything is sent."
+provides_hooks:
+  - pre_llm_call
