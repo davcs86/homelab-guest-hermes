@@ -10,7 +10,7 @@ agent cannot change them. What the role fixes:
 
 | Setting | Value | Why |
 |---|---|---|
-| model, every auxiliary task, cron | the local model on the LLM guest, no fallback provider | nothing leaves for a cloud model unless a person switches a chat session with `/model`; with `agent_local_model_only`, not even then |
+| model, every auxiliary task, cron | the local model on the LLM guest, no fallback provider | nothing leaves for a cloud model unless a person switches a chat session with `/model`; with `agent_local_model_only`, not even then. A switched chat that grows too long is shortened by the model it was switched to, not by the local one, which would lower its limit to its own and take minutes |
 | terminal | Docker backend, the pinned sandbox image, no network, nothing mounted or persisted (a second bot can have [more](#a-sandbox-with-an-image-a-folder-and-the-internet)) | commands the agent runs see no secret, no LAN and no internet |
 | approvals | manual; denied when nobody is there (cron, unattended) | a person approves each command in Discord; with `agent_discord_admins`, only one of them |
 | skills | `write_approval: true`, no bundled skills | every skill the agent writes waits for `/skills approve`; the role fails on a skill the inventory does not list |
@@ -32,6 +32,7 @@ Who may use it, where, and with what (all optional):
 | `agent_discord_allowed_channels` | The only channels it answers in, with their threads; the home channel must be one. It then answers no direct message: the plugin `files/bot-limits` drops them, for which Hermes has no setting |
 | `agent_discord_ignored_channels` | Channels it never answers in, mentioned or not: another bot's. `["*"]` is every channel: it then answers direct messages only, and the home channel can be the ID of one |
 | `agent_environment_hint` | Text added to its instructions in every chat: what is in its sandbox and which files to read when. A changed text reaches a chat after `/new` |
+| `agent_model_aliases: {big: {provider: openrouter, model: example/model-1}}` | `/model big` switches a chat to that model. A small local model misspells a long model name when it tells a person the command |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
 | `agent_super_agent: true` | The plugin `hermes-super-agent`, at `pins.yml`'s commit, governs the Discord chats |

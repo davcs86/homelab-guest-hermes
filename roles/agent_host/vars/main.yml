@@ -5,6 +5,9 @@ agent_host_auxiliary: >-
   {%- for task in agent_host_auxiliary_tasks -%}
   {%- set _ = out.update({task: agent_host_local | combine({'fallback_chain': []})}) -%}
   {%- endfor -%}
+  {%- if not agent_host_local_model_only | bool -%}
+  {%- set _ = out.update({'compression': {'provider': 'auto', 'model': '', 'base_url': '', 'fallback_chain': []}}) -%}
+  {%- endif -%}
   {{ out }}
 agent_host_mcp: >-
   {%- set out = {} -%}
@@ -166,6 +169,8 @@ agent_host_managed_allowed_channels:
 agent_host_managed_environment_hint:
   agent:
     environment_hint: "{{ agent_host_environment_hint }}"
+agent_host_managed_model_aliases:
+  model_aliases: "{{ agent_host_model_aliases }}"
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
@@ -176,7 +181,8 @@ agent_host_managed: >-
      | combine(agent_host_managed_sandbox if agent_host_sandbox else {}, recursive=true)
      | combine(agent_host_managed_limits if agent_host_limits else {}, recursive=true)
      | combine(agent_host_managed_allowed_channels if agent_host_discord_allowed_channels else {}, recursive=true)
-     | combine(agent_host_managed_environment_hint if agent_host_environment_hint | length > 0 else {}, recursive=true) }}
+     | combine(agent_host_managed_environment_hint if agent_host_environment_hint | length > 0 else {}, recursive=true)
+     | combine(agent_host_managed_model_aliases if agent_host_model_aliases else {}) }}
 # Honcho's plugin reads this file; mounted read-only over Hermes's home, where the agent could otherwise rewrite it.
 agent_host_memory_aliases: >-
   {%- set out = {} -%}
