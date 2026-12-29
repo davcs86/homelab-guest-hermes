@@ -1,0 +1,24 @@
+# Written by homelab-guest-hermes (agent_host). The folder is written by commands nobody checked, and a file can become a link while
+# Git reads it: so this unit sees the system's programs, that folder and its own key, and nothing else of the VM.
+[Unit]
+Description={{ agent_host_container }}'s data and its repository, kept the same
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/agent-data-sync {{ agent_host_data_dir }} {{ agent_host_github }}/{{ agent_host_sandbox.data_repo }}.git {{ agent_host_container }}
+Environment="GIT_SSH_COMMAND={{ agent_host_ssh }} -i {{ agent_host_keys_dir }}/data"
+TimeoutStartSec=5min
+UMask=0022
+TemporaryFileSystem=/:ro
+BindReadOnlyPaths=/usr /bin /sbin /lib -/lib64 -/etc/alternatives /etc/ld.so.cache /etc/passwd /etc/group /etc/nsswitch.conf /etc/hosts /etc/resolv.conf
+BindReadOnlyPaths={{ agent_host_keys_dir }}/data {{ agent_host_keys_dir }}/known_hosts
+BindPaths={{ agent_host_data_dir }}
+MountAPIVFS=yes
+PrivateDevices=yes
+PrivateTmp=yes
+# A command can make a file of another user or one nobody may read: without this, root's sync would stop at it.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET

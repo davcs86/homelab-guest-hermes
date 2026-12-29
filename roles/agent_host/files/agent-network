@@ -1,0 +1,11 @@
+#!/bin/sh
+# agent-network <name> <bridge> [docker options]: makes the Docker network if it is not there. The firewall rule goes by the
+# bridge's name, so a network of that name on another bridge is an error.
+set -eu
+name=$1 bridge=$2
+shift 2
+if held=$(docker network inspect --format '{{index .Options "com.docker.network.bridge.name"}}' "$name" 2>/dev/null); then
+  [ "$held" = "$bridge" ] || { echo "agent-network: $name is on '$held' and not on $bridge: remove it" >&2; exit 1; }
+else
+  docker network create --opt "com.docker.network.bridge.name=$bridge" "$@" "$name" >/dev/null
+fi

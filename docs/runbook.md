@@ -11,7 +11,7 @@ agent cannot change them. What the role fixes:
 | Setting | Value | Why |
 |---|---|---|
 | model, every auxiliary task, cron | the local model on the LLM guest, no fallback provider | nothing leaves for a cloud model unless a person switches a chat session with `/model`; with `agent_local_model_only`, not even then |
-| terminal | Docker backend, the pinned sandbox image, no network, nothing mounted or persisted | commands the agent runs see no secret, no LAN and no internet |
+| terminal | Docker backend, the pinned sandbox image, no network, nothing mounted or persisted (a second bot can have [more](#a-sandbox-with-an-image-a-folder-and-the-internet)) | commands the agent runs see no secret, no LAN and no internet |
 | approvals | manual; denied when nobody is there (cron, unattended) | a person approves each command in Discord; with `agent_discord_admins`, only one of them |
 | skills | `write_approval: true`, no bundled skills | every skill the agent writes waits for `/skills approve`; the role fails on a skill the inventory does not list |
 | toolsets off | `browser`, `cronjob`, `vision` | the agent does not schedule itself or drive a browser |
@@ -79,6 +79,50 @@ workspace. The play runs the role a second time for it. The map holds a `name` (
   under `/opt/data` in the first bot's home. The deploy fails when one is set.
 - **Removing it,** in this order: `systemctl disable --now helperbot`; take the map and its name in `contained_guest_probe_fragments` out of the
   inventory and deploy; then delete its unit, `/etc/homelab/probe.d/helperbot.json`, the folders above and its secrets.
+
+### A sandbox with an image, a folder and the internet
+
+For a second bot only. Without it the bot's commands run in Hermes's image with no network and keep nothing. With it they run in an image
+built from one commit of a private GitHub repository, reach public addresses, and keep one folder, which is a working copy of another
+private repository's `main`.
+
+```yaml
+      agent_second_bot:
+        name: helperbot
+        # ... as above, and:
+        agent_lan_resolver: "192.0.2.1"       # the DNS server the VM uses
+        agent_sandbox:
+          repo: example/tool                  # its Dockerfile makes the image; the whole commit is the build's folder
+          commit: "0123456789abcdef0123456789abcdef01234567"
+          dockerfile: Dockerfile
+          mount: /work                        # where commands find the kept folder
+          data_repo: example/tool-data        # its files; Actions should be off there
+          memory_mib: 2048                    # all sandboxes together, and the most one may take
+```
+
+- **What it can reach:** public addresses the VM itself may reach, and port 53 of the resolver. Not the VM, the LAN, the tailnet, another
+  container or anything over IPv6: table `inet agent-helperbot`, loaded by `helperbot-net.service`, without which the bot does not start.
+- **What is outside it:** every token and key, the history of the folder, Docker. Hermes asks a person before a risky command, and refuses it
+  where nobody can answer.
+- **Before the first deploy:** a `homelab-proxmox` release whose probe checks `nft_tables` and `data_sync`.
+- **The first deploy stops and prints two public keys** the VM made. Add them on GitHub (repository, Settings, Deploy keys): the first to `repo`,
+  read-only; the second to `data_repo`, with write access. Deploy again. The private halves are in `/etc/homelab/helperbot-keys`; a rebuilt VM
+  makes new ones, and the old deploy keys must then be deleted.
+- **The build** gets the commit's files and no key. A `RUN` step has Docker's default network, which the bot's rule does not cover: give each step
+  that needs none `--network=none`.
+- **The folder** is `/opt/helperbot-data/files`. `helperbot-data.service` commits what the bot changed to the repository's `main` and brings in what
+  others pushed there, every ten minutes and before the bot starts. It never forces a push. Names that begin with a dot, links and empty
+  folders stay on the VM. A file may have 20 MB. Repositories with SHA-256 names do not work.
+
+**`helperbot-data-sync-stale`: no sync ended well for an hour.** `journalctl -u helperbot-data` says why. The bot goes on with its folder.
+
+| It says | Do |
+|---|---|
+| merge the branch `conflict-…` into main | On GitHub, open a pull request from that branch, solve it, and merge with **Create a merge commit**, not a squash. GitHub's editor solves lines both sides changed; a PDF, or a file one side deleted, needs a merge on your own machine. If the bot wrote to the same lines meanwhile, there is one more branch: merge it the same way |
+| take it out of main | `main` holds a link, a submodule or a file over 20 MB: delete it there |
+| a file is larger than 20 MB | the bot made it: ask the bot to delete it, or delete it in the folder |
+| more than half of main's files are gone | nothing was deleted on GitHub. If it was meant, delete them there. If not, stop the bot and `helperbot-data.timer`, move `/opt/helperbot-data` away and deploy: both come back from `main` |
+| GitHub refuses the key | the deploy key was deleted or is read-only: `cat /etc/homelab/helperbot-keys/data.pub`, add it again |
 
 ### Signing an MCP server in (once per server, by a person)
 
@@ -156,6 +200,8 @@ about the VM itself are in `homelab-proxmox` `docs/runbooks/llm-and-agent.md`. A
 | `hermes-config` | Hermes's own settings file (`/opt/data/config.yaml`) does not parse and no copy that parses is held | `journalctl -t hermes-config-guard`; the copies in `/var/lib/homelab/hermes-config` |
 | `mcp-auth-<name>` | Hermes cannot use that MCP server's token; causes listed below this one are not shown while it stands | sign in again (above) |
 | `memory-unreachable` | the memory guest's API does not answer from the agent VM | the memory guest's own monitor; the policy's grant on 8000 |
+| `network-rule` | the table that limits a second bot's sandbox is not loaded: its commands could reach more than they may | `systemctl status helperbot-net`; stop the bot until it is back |
+| `data-sync-stale` | a second bot's folder and its repository were not brought together for an hour | [above](#a-sandbox-with-an-image-a-folder-and-the-internet) |
 | `job-cloud-pin` | a scheduled job names a provider, model or endpoint other than the local one | `/opt/data/cron/jobs.json` |
 | `mcp-tools-drift` | the managed settings on the VM are not what the last run rendered | deploy again (`README.md`) |
 

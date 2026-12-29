@@ -88,12 +88,60 @@ class DataSync(unittest.TestCase):
         self.sync.run()
         self.assertTrue((self.files / "tracker.md").exists())
 
-    def test_an_emptied_folder_deletes_nothing(self):
+    def test_a_first_run_that_failed_anywhere_is_repeated(self):
+        for step in ("fetch", "update-ref", "read-tree", "push"):
+            with self.subTest(step):
+                self.setUp()
+                git = self.sync.git
+
+                def failing(*args, **kw):
+                    if args[0] == step:
+                        # Half of the files are there.
+                        self.write("tracker.md", "he") if step == "read-tree" else None
+                        raise self.m.Stop(step)
+                    return git(*args, **kw)
+                self.sync.git = failing
+                self.stops(step)
+                self.sync.git = git
+                self.sync.run()
+                self.assertEqual(((self.files / "tracker.md").read_text(), (self.files / "notes/a.md").read_text()), ("head\nrow 1\n", "a\n"))
+                self.assertEqual(self.held()["tracker.md"], "head\nrow 1\n")
+
+    def test_most_files_gone_deletes_nothing_until_the_owner_deletes_them(self):
         self.sync.run()
-        for name in ("tracker.md", "notes/a.md", ".gitignore"):
+        for name in ("tracker.md", "notes/a.md"):
             (self.files / name).unlink()
-        self.stops("empty")
+        self.write("new.md", "n\n")
+        self.stops("half")
         self.assertEqual(len(self.held()), 3)
+        self.push({"tracker.md": None}, pull=True)
+        self.write("new.md", "n\n")
+        self.sync.run()
+        self.assertEqual(set(self.held()), {".gitignore", "new.md"})
+
+    def test_what_does_not_belong_in_main_stays_out_of_the_folder_and_its_correction_arrives(self):
+        self.sync.run()
+        for name, make in (("link.md", lambda p: os.symlink("/etc/hostname", p)), ("big.bin", lambda p: p.write_bytes(b"x" * (self.m.LARGEST + 1))),
+                           ("sub", lambda p: self.sh("git", "clone", "-q", self.remote, p))):
+            with self.subTest(name):
+                self.sh("git", "pull", "-q", "--no-rebase", cwd=self.owner)
+                make(self.owner / name)
+                self.push({f"with-{name}.md": "o\n"})
+                self.write(f"bot-{name}.md", "b\n")
+                for _ in range(2):
+                    self.stops("take it out of main")
+                self.assertFalse((self.files / name).exists())
+                self.sh("rm", "-r", self.owner / name)
+                self.push({f"after-{name}.md": "o\n"})
+                self.sync.run()
+                self.assertTrue((self.files / f"after-{name}.md").exists())
+                self.assertIn(f"bot-{name}.md", self.held())
+
+    def test_a_first_main_with_a_link_is_refused(self):
+        os.symlink("/etc/hostname", self.owner / "link.md")
+        self.push({"x.md": "x\n"})
+        self.stops("take it out of main")
+        self.assertEqual(list(self.files.iterdir()), [])
 
     def test_a_repository_in_the_folder_runs_nothing_and_its_files_arrive(self):
         self.sync.run()
@@ -191,24 +239,76 @@ class DataSync(unittest.TestCase):
                 self.assertNotIn("tracker.md", self.held())
                 self.assertNotIn("160000", self.sh("git", "-C", self.remote, "ls-tree", "-r", "main"))
 
+    def conflict(self):
+        """The branch the bot's side of the present conflict is on."""
+        name = "conflict-" + self.sh("git", "-C", self.remote, "rev-parse", "main")[:12]
+        return name, self.held(name)
+
+    def merged_by_the_owner(self, how):
+        name, _ = self.conflict()
+        self.sh("git", "fetch", "-q", cwd=self.owner)
+        self.sh("git", "reset", "-q", "--hard", "origin/main", cwd=self.owner)
+        if how == "editor":     # GitHub's: main into the conflict's branch, that branch back into main
+            self.sh("git", "switch", "-q", "-C", "solve", f"origin/{name}", cwd=self.owner)
+            self.sh("git", "merge", "-q", "-X", "theirs", "-m", "solved", "origin/main", cwd=self.owner)
+            self.sh("git", "push", "-q", "origin", f"HEAD:{name}", cwd=self.owner)
+            self.sh("git", "switch", "-q", "-C", "main", "origin/main", cwd=self.owner)
+            self.sh("git", "merge", "-q", "--no-ff", "-m", "pull request", "solve", cwd=self.owner)
+        else:
+            self.sh("git", "merge", "-q", "-X", "ours", "-m", "both", *(["--squash"] if how == "squash" else []), f"origin/{name}", cwd=self.owner)
+            if how == "squash":
+                self.sh("git", "commit", "-q", "--allow-empty", "-m", "squashed", cwd=self.owner)
+        self.sh("git", "push", "-q", "origin", "HEAD:main", cwd=self.owner)
+
     def test_a_conflict_leaves_both_sides_alone_until_the_owner_merges_it(self):
         self.sync.run()
-        for turn in ("one", "two"):
-            self.push({"tracker.md": f"head\nowner {turn}\n"}, pull=True)
-            self.write("tracker.md", f"head\nbot {turn}\n")
+        for how in ("merge", "editor", "merge"):
             for later in ("x", "y"):
-                self.write(f"later-{turn}-{later}.md", later)
+                if later == "x":
+                    self.push({"tracker.md": f"head\nowner {how}\n"}, pull=True)
+                    self.write("tracker.md", f"head\nbot {how}\n")
+                self.write(f"later-{later}.md", how)
                 self.stops("conflict")
-                self.assertEqual((self.files / "tracker.md").read_text(), f"head\nbot {turn}\n")
-                self.assertEqual(self.held()["tracker.md"], f"head\nowner {turn}\n")
-            self.assertEqual(self.held("conflict")["tracker.md"], f"head\nbot {turn}\n")
-            self.sh("git", "fetch", "-q", cwd=self.owner)
-            self.sh("git", "merge", "-q", "-X", "ours", "-m", "both", "origin/conflict", cwd=self.owner)
-            self.sh("git", "push", "-q", "origin", "HEAD:main", cwd=self.owner)
-            self.write(f"after-{turn}.md", "z")
+                self.assertEqual((self.files / "tracker.md").read_text(), f"head\nbot {how}\n")
+                self.assertEqual(self.held()["tracker.md"], f"head\nowner {how}\n")
+            self.assertEqual({k: self.conflict()[1][k] for k in ("tracker.md", "later-y.md")}, {"tracker.md": f"head\nbot {how}\n", "later-y.md": how})
+            self.merged_by_the_owner(how)
+            self.write("after.md", how)
             self.sync.run()
-            self.assertEqual((self.files / "tracker.md").read_text(), f"head\nowner {turn}\n")
-            self.assertTrue({f"later-{turn}-y.md", f"after-{turn}.md"} <= set(self.held()))
+            self.assertEqual((self.files / "tracker.md").read_text(), f"head\nowner {how}\n")
+            self.assertEqual({k: self.held()[k] for k in ("later-y.md", "after.md")}, {"later-y.md": how, "after.md": how})
+
+    def test_a_new_conflict_before_the_next_run_and_a_squash_by_mistake_end_with_one_more_merge(self):
+        for how in ("editor", "squash"):
+            with self.subTest(how):
+                self.setUp()
+                self.sync.run()
+                self.push({"tracker.md": "head\nowner\n"}, pull=True)
+                self.write("tracker.md", "head\nbot\n")
+                self.stops("conflict")
+                self.merged_by_the_owner(how)
+                self.write("tracker.md", "head\nbot\nbot again\n")
+                self.stops("conflict")
+                self.assertEqual(self.conflict()[1]["tracker.md"], "head\nbot\nbot again\n")
+                self.merged_by_the_owner("merge")
+                self.sync.run()
+                self.assertEqual((self.files / "tracker.md").read_text(), self.held()["tracker.md"])
+
+    def test_a_file_being_written_all_the_time_stops_nothing_for_good(self):
+        self.sync.run()
+        writer = subprocess.Popen(["python3", "-c", "import sys\nwhile True:\n    open(sys.argv[1], 'w').write('x' * 100000)", self.files / "busy.md"])
+        self.addCleanup(writer.wait)
+        self.addCleanup(writer.kill)
+        for _ in range(20):
+            try:
+                self.sync.run()
+            except self.m.Stop:     # Git died of a file that shrank while it read it
+                pass
+        writer.kill()
+        writer.wait()
+        self.write("busy.md", "done\n")
+        self.sync.run()
+        self.assertEqual(self.held()["busy.md"], "done\n")
 
     def test_a_write_during_the_merge_is_kept(self):
         self.sync.run()

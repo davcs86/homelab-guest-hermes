@@ -1,0 +1,32 @@
+#!/usr/sbin/nft -f
+# Written by homelab-guest-hermes (agent_host). It only drops, so what the VM's own table (inet homelab) refuses stays refused.
+table inet agent-{{ agent_host_container }}
+delete table inet agent-{{ agent_host_container }}
+
+table inet agent-{{ agent_host_container }} {
+  set nonpublic {
+    type ipv4_addr
+    flags interval
+    elements = { {{ agent_host_nonpublic | join(', ') }} }
+  }
+
+  set bridges {
+    type ifname
+    elements = { {{ agent_host_open_networks | map(attribute='bridge') | map('to_json') | join(', ') }} }
+  }
+
+  # Docker also sends what goes from container to container on one bridge through here (userland-proxy: false).
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    iifname != @bridges accept
+    ct state established,related accept
+    meta nfproto ipv6 drop
+    ip daddr {{ agent_host_lan_resolver }} meta l4proto { tcp, udp } th dport 53 accept
+    ip daddr @nonpublic drop
+  }
+
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname @bridges ct state != { established, related } drop
+  }
+}

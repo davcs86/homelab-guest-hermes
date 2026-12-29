@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Keeps a bot's folder and a repository's main branch the same: `agent-data-sync <folder> <remote> <author>`. <folder>/files is
 what the bot's commands write, <folder>/git the history, which they never see. Files whose path has a name that begins
-with a dot, and links, stay on the machine. A conflict changes neither the folder nor main: the bot's side goes to the branch
-`conflict`, and merging that into main ends it. <folder>/git/synced is as old as the last run that ended well."""
+with a dot, and links, stay on the machine. A conflict changes neither the folder nor main: the bot's side goes to a branch
+`conflict-<main's commit>`, and merging that into main ends it. <folder>/git/synced is as old as the last run that ended well; the
+bot does not start before there is one."""
 import os
 import stat
 import subprocess
@@ -10,6 +11,7 @@ import sys
 from pathlib import Path
 
 LARGEST = 20 * 2**20
+PLAIN = (b"100644", b"100755")
 
 
 class Stop(Exception):
@@ -45,7 +47,7 @@ class Sync:
         self.git("push", "--quiet", "--recurse-submodules=no", "origin", f"refs/heads/main:refs/heads/{branch}")
 
     def prepare(self):
-        """The history's folder, and on a first run the repository's files in an empty folder."""
+        """The history's folder, and on a first run the repository's files in an empty folder. Returns main's commit."""
         if not (self.dir / "HEAD").exists():
             self.git("init", "--quiet", "--initial-branch=main")
         # One run at a time (a systemd unit): a lock is what a killed run left.
@@ -55,13 +57,30 @@ class Sync:
         # Over every .gitattributes: no filter, merge driver or conversion.
         (self.dir / "info").mkdir(exist_ok=True)
         (self.dir / "info/attributes").write_text("* !filter !merge !diff !ident !working-tree-encoding !text !eol\n")
-        if self.commit_of("refs/heads/main"):
-            return
-        if any(self.files.iterdir()):
-            raise Stop("there is no history yet and the folder is not empty: empty it, or it could undo what main holds")
         theirs = self.fetch()
-        self.git("read-tree", "--reset", "-u", "--no-recurse-submodules", theirs)
-        self.git("update-ref", "refs/heads/main", theirs)
+        # Until a run has ended well nothing but this script has written to the folder.
+        if not (self.dir / "synced").exists():
+            if not self.commit_of("refs/heads/main"):
+                if any(self.files.iterdir()):
+                    raise Stop("there is no history yet and the folder is not empty: empty it, or it could undo what main holds")
+                self.accept(theirs)
+                self.git("update-ref", "refs/heads/main", theirs)
+            self.git("read-tree", "--reset", "-u", "--no-recurse-submodules", "refs/heads/main")
+        return theirs
+
+    def tree(self, commit):
+        """What a commit holds: (name, mode, size)."""
+        for entry in self.git("ls-tree", "-r", "-l", "-z", commit)[1].split(b"\0"):
+            if entry:
+                about, name = entry.split(b"\t", 1)
+                mode, _, _, size = about.split()
+                yield name, mode, size
+
+    def accept(self, commit):
+        """Refused before it is in the folder, where it would stop every later run and with it the owner's correction."""
+        for name, mode, size in self.tree(commit):
+            if mode not in PLAIN or int(size) > LARGEST:
+                raise Stop(f"main holds {os.fsdecode(name)}, which is no plain file or is larger than {LARGEST // 2**20} MB: take it out of main")
 
     def kept(self):
         """Every plain file whose path has no name that begins with a dot."""
@@ -83,17 +102,17 @@ class Sync:
             raise Stop(f"{os.fsdecode(name)} is larger than {LARGEST // 2**20} MB")
         return stat.S_ISREG(found.st_mode)
 
-    def commit(self):
+    def commit(self, theirs):
         """What the folder holds now, as a commit on main if it differs from the last one."""
         tracked = [n for n in self.git("ls-files", "-z")[1].split(b"\0") if n]
         names = sorted({n for n in {*tracked, *self.kept()} if self.plain(n)})
-        if not names:
-            raise Stop("the folder is empty: that would delete everything in main")
-        gone = sorted(set(tracked) - set(names))
+        gone, held = sorted(set(tracked) - set(names)), {name for name, _, _ in self.tree(theirs)}
+        if 2 * len(held.intersection(gone)) > len(held):
+            raise Stop("more than half of main's files are gone from the folder: if that is right, delete them in main")
         self.git("update-index", "-z", "--force-remove", "--stdin", stdin=b"".join(n + b"\0" for n in gone))
         self.git("update-index", "-z", "--add", "--replace", "--stdin", stdin=b"".join(n + b"\0" for n in names))
         # A link or a repository can still take a file's place between the look and the read.
-        if any(e and not e.startswith((b"100644 ", b"100755 ")) for e in self.git("ls-files", "-s", "-z")[1].split(b"\0")):
+        if any(e and not e.startswith(PLAIN) for e in self.git("ls-files", "-s", "-z")[1].split(b"\0")):
             raise Stop("a file became a link or a repository during the run")
         tree, ours = self.git("write-tree")[1].decode().strip(), self.commit_of("refs/heads/main")
         if tree != self.git("rev-parse", ours + "^{tree}")[1].decode().strip():
@@ -105,20 +124,22 @@ class Sync:
         """The owner's commits brought into the folder. The merge itself happens outside it."""
         code, out = self.git("merge-tree", "--write-tree", "--no-messages", ours, theirs, ok=(0, 1))
         if code:
-            self.push("conflict")
-            raise Stop("main holds another change of the same lines: merge the branch `conflict` into main with a merge commit")
+            # A name of its own for each conflict: GitHub's editor adds commits to a branch it solved, which a later push would undo.
+            self.push(f"conflict-{theirs[:12]}")
+            raise Stop(f"main holds another change of the same lines: merge the branch conflict-{theirs[:12]} into main with a merge commit")
         merged = self.git("commit-tree", "-p", ours, "-p", theirs, "-m", "Merge main", out.decode().strip())[1].decode().strip()
+        self.accept(merged)
         self.git("read-tree", "-m", "-u", "--no-recurse-submodules", ours, merged)
         self.git("update-ref", "refs/heads/main", merged)
         return merged
 
     def run(self):
-        self.prepare()
-        ours, theirs = self.commit(), self.fetch()
+        theirs = self.prepare()
+        ours = self.commit(theirs)
         if self.git("merge-base", "--is-ancestor", theirs, ours, ok=(0, 1))[0]:
             ours = self.merge(ours, theirs)
-        if ours != theirs:
-            self.push("main")
+        # Also with nothing to send: GitHub then still refuses a key that may only read.
+        self.push("main")
         (self.dir / "synced").touch()
 
 

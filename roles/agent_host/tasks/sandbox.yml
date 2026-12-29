@@ -1,0 +1,147 @@
+---
+# A sandbox of the instance's own: an image from one commit of a private repository, a kept folder that is a working copy of another,
+# and a network with a way out. What limits that network is loaded before anything can use it.
+- name: What the bot's containers may reach
+  ansible.builtin.template:
+    src: net.nft.j2
+    dest: "/etc/homelab/{{ agent_host_container }}-net.nft"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Load the bot's network rule
+
+- name: The units of the rule, the memory limit and the sync
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: net.service.j2, dest: "{{ agent_host_container }}-net.service"}
+    - {src: sandboxes.slice.j2, dest: "{{ agent_host_sandbox_slice }}"}
+    - {src: data.service.j2, dest: "{{ agent_host_container }}-data.service"}
+    - {src: data.timer.j2, dest: "{{ agent_host_container }}-data.timer"}
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Restart Hermes
+
+- name: The programs they run
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [agent-network, agent-data-sync]
+
+- name: The rule holds from now on and from every boot
+  ansible.builtin.systemd_service:
+    name: "{{ agent_host_container }}-net.service"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: The folders of the data and of the keys, which only root opens
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop: ["{{ agent_host_data_dir }}", "{{ agent_host_data_dir }}/git", "{{ agent_host_keys_dir }}"]
+
+# Hermes's own user sends a file of it to the chat.
+- name: The kept folder
+  ansible.builtin.file:
+    path: "{{ agent_host_data_dir }}/files"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: GitHub's host key
+  ansible.builtin.copy:
+    content: "[ssh.github.com]:443 {{ github_ssh_host_key }}\n"
+    dest: "{{ agent_host_keys_dir }}/known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The VM's own key for each repository
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "{{ agent_host_container }}-{{ item }}", -f, "{{ agent_host_keys_dir }}/{{ item }}"]
+    creates: "{{ agent_host_keys_dir }}/{{ item }}"
+  loop: [code, data]
+
+- name: Whether the VM holds the sandbox's image
+  ansible.builtin.command: docker image inspect --format {{ '{{' }}.Id{{ '}}' }} {{ agent_host_sandbox_image }}
+  register: _agent_sandbox_built
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The image and the data, from GitHub
+  when: not ansible_check_mode
+  block:
+    # The key opens the repository to this command only: what Docker gets is the commit's files.
+    - name: Build the sandbox's image, if the VM lacks it
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d /var/tmp/sandbox-image.XXXXXX)
+          trap 'rm -rf "$tmp"' EXIT
+          git init --quiet --bare "$tmp"
+          git -C "$tmp" fetch --quiet --depth 1 "$REMOTE" "$COMMIT"
+          git -C "$tmp" archive --format=tar "$COMMIT" | docker build --quiet --file "$DOCKERFILE" --tag "$IMAGE" -
+      environment:
+        GIT_SSH_COMMAND: "{{ agent_host_ssh }} -i {{ agent_host_keys_dir }}/code"
+        REMOTE: "{{ agent_host_github }}/{{ agent_host_sandbox.repo }}.git"
+        COMMIT: "{{ agent_host_sandbox.commit }}"
+        DOCKERFILE: "{{ agent_host_sandbox.dockerfile }}"
+        IMAGE: "{{ agent_host_sandbox_image }}"
+      when: _agent_sandbox_built.rc != 0
+      changed_when: true
+
+    - name: Whether a sync has ended well before
+      ansible.builtin.stat:
+        path: "{{ agent_host_data_dir }}/git/synced"
+      register: _agent_synced
+
+    # Each run pushes, so a key without write access fails the first one. Later a stopped sync is the probe's to report: it can be a
+    # conflict only the owner ends, and no reason to refuse a deploy.
+    - name: The data, and what the bot changed since the last run
+      ansible.builtin.systemd_service:
+        name: "{{ agent_host_container }}-data.service"
+        state: started
+        daemon_reload: true
+      register: _agent_sync
+      changed_when: false
+      failed_when: _agent_sync is failed and not _agent_synced.stat.exists
+  rescue:
+    - name: The public halves of the two keys
+      ansible.builtin.command: cat {{ agent_host_keys_dir }}/code.pub {{ agent_host_keys_dir }}/data.pub
+      register: _agent_public_keys
+      changed_when: false
+
+    - name: Say what is missing
+      ansible.builtin.fail:
+        msg:
+          - "'{{ ansible_failed_task.name }}' failed: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg, true) | default('', true) }}"
+          - >-
+            If GitHub refused a key, add it as a deploy key and deploy again. To {{ agent_host_sandbox.repo }}, read-only:
+            {{ _agent_public_keys.stdout_lines[0] }}
+          - "To {{ agent_host_sandbox.data_repo }}, with write access: {{ _agent_public_keys.stdout_lines[1] }}"
+          - "If it was the data: journalctl -u {{ agent_host_container }}-data (docs/runbook.md)"
+
+- name: The sync runs every ten minutes
+  ansible.builtin.systemd_service:
+    name: "{{ agent_host_container }}-data.timer"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
