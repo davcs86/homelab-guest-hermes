@@ -28,7 +28,7 @@ Who may use it, where, and with what (all optional):
 
 | Inventory setting | Effect |
 |---|---|
-| `agent_discord_free_response_channels: ["*"]` | It answers every message of the listed users in every channel it can see, without a mention. A thread counts as its channel; `agent_discord_thread_require_mention: true` still asks for a mention there |
+| `agent_discord_free_response_channels: ["*"]` | It answers every message of the mapped people in every channel it can see, without a mention: the deploy fails unless everybody in `agent_discord_allowed_users` is in `agent_memory_people`. A thread counts as its channel; `agent_discord_thread_require_mention: true` still asks for a mention there |
 | `agent_discord_ignored_channels` | Channels it never answers in, mentioned or not: another bot's |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |

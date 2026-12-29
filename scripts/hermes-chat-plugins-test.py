@@ -157,6 +157,32 @@ class SuperAgent(unittest.TestCase):
                 tool_name="connectors__googlecalendar__CREATE_EVENT", args={}, platform="discord", **caller))
 
 
+def every_channel_refusals(**inventory):
+    """The conditions on "every channel", of the role's asserts, that do not hold."""
+    conditions = [c for t in load("roles/agent_host/tasks/main.yml") for c in t.get("ansible.builtin.assert", {}).get("that", [])
+                  if "'*'" in c]
+    if not conditions:
+        raise AssertionError("tasks/main.yml asserts nothing about every channel")
+    return [c for c in conditions if not templar(**inventory).evaluate_conditional(c)]
+
+
+class EveryChannel(unittest.TestCase):
+    MAPPED, GUEST = "100000000000000001", "100000000000000009"
+
+    def test_mapped_people_only(self):
+        self.assertEqual(every_channel_refusals(), [])
+        self.assertEqual(every_channel_refusals(agent_discord_allowed_users=[int(self.MAPPED)]), [])
+
+    def test_somebody_unmapped_stops_the_deploy(self):
+        both = [self.MAPPED, self.GUEST]
+        self.assertNotEqual(every_channel_refusals(agent_discord_allowed_users=both), [])
+        self.assertNotEqual(every_channel_refusals(agent_memory_people=[]), [])
+        self.assertNotEqual(every_channel_refusals(agent_memory=""), [])
+        # Named channels ask for no mapping, as before the setting.
+        self.assertEqual(every_channel_refusals(agent_discord_allowed_users=both,
+                                                agent_discord_free_response_channels=["100000000000000002"]), [])
+
+
 class Settings(unittest.TestCase):
     def test_the_two_plugins_settings_stand_side_by_side_with_what_was_there(self):
         settings = managed()

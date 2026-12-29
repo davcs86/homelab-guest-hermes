@@ -30,6 +30,20 @@
     quiet: true
   no_log: true
 
+# Hermes has one allow list for every channel: whoever is on it is answered everywhere, so all of them must be mapped.
+- name: In every channel, without a mention, Hermes answers mapped people only
+  ansible.builtin.assert:
+    that:
+      - >-
+        '*' not in agent_host_discord_free_response_channels
+        or (agent_host_memory == 'honcho'
+            and agent_discord_allowed_users | map('string')
+                | difference(agent_memory_people | default([]) | map(attribute='discord') | map('string') | list) | length == 0)
+    fail_msg: >-
+      {{ inventory_hostname }}'s agent_discord_free_response_channels is "*": agent_memory must be honcho and
+      agent_memory_people must name everybody in agent_discord_allowed_users
+    quiet: true
+
 - name: The inventory's memory limits name the tool servers' containers, in whole MiB
   ansible.builtin.assert:
     that:
