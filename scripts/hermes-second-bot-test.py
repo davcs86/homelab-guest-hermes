@@ -82,10 +82,9 @@ def held(conditions, engine):
 class Settings(unittest.TestCase):
     def test_the_second_play_sets_every_name_the_role_reads(self):
         read = set()
-        for f in ROLE.rglob("*"):
-            if f.is_file() and f.parent.name not in ("files", "local-model-only", "no-calendar-events"):
-                code = re.sub(r"(^|\s)#.*", "", f.read_text())
-                read |= set(re.findall(r"(?<![\w.$])agent_(?!host_)\w+", code))
+        for f in (*ROLE.rglob("*.yml"), *ROLE.rglob("*.j2")):
+            code = re.sub(r"(^|\s)#.*", "", f.read_text())
+            read |= set(re.findall(r"(?<![\w.$])agent_(?!host_)\w+", code))
         # The two guests both bots use; the map itself; and the workspace, whose agent_host_ name the play sets.
         others = {"agent_llm_host", "agent_memory_host", "agent_second_bot", "agent_memory_workspace"}
         self.assertEqual(read - set(SECOND_PLAY["vars"]), others)
