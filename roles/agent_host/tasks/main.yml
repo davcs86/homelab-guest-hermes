@@ -310,13 +310,14 @@
     state: started
     daemon_reload: true
 
-- name: The sandbox's images of earlier commits go
+- name: Images of the sandbox's earlier commits and of the browser's earlier versions go
   ansible.builtin.shell:
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      docker image ls --format {{ '{{' }}.Repository{{ '}}' }}:{{ '{{' }}.Tag{{ '}}' }} {{ agent_host_sandbox_image.split(':')[0] }} \
-        | { grep -vxF {{ agent_host_sandbox_image }} || true; } | xargs -r docker image rm
+      docker image ls --format {{ '{{' }}.Repository{{ '}}' }}:{{ '{{' }}.Tag{{ '}}' }} {{ item.split(':')[0] }} \
+        | { grep -vxF {{ item }} || true; } | xargs -r docker image rm
+  loop: "{{ [agent_host_sandbox_image] + ([agent_host_browser_image] if agent_host_browser else []) }}"
   register: _agent_old_images
   changed_when: _agent_old_images.stdout | length > 0
   when: agent_host_sandbox | length > 0 and not ansible_check_mode
