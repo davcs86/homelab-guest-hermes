@@ -18,9 +18,9 @@
 
 - name: The guest's secrets hold the workspace's key
   ansible.builtin.assert:
-    that: edge_secrets.hermes_honcho_api_key | default('') | length > 0
+    that: edge_secrets[agent_host_container ~ '_honcho_api_key'] | default('') | length > 0
     fail_msg: >-
-      {{ inventory_hostname }}'s secrets file needs hermes_honcho_api_key: what memory-key prints on
+      {{ inventory_hostname }}'s secrets file needs {{ agent_host_container }}_honcho_api_key: what memory-key prints on
       {{ agent_memory_host }} for {{ agent_host_memory_workspace }} (homelab-proxmox docs/runbooks/memory-host.md)
     quiet: true
   no_log: true
@@ -45,7 +45,7 @@
     body_format: json
     body: {id: "{{ agent_host_memory_workspace }}"}
     headers:
-      Authorization: "Bearer {{ edge_secrets.hermes_honcho_api_key }}"
+      Authorization: "Bearer {{ edge_secrets[agent_host_container ~ '_honcho_api_key'] }}"
     status_code: [200, 201]
   register: _agent_memory_auth
   when: not ansible_check_mode

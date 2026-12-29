@@ -3,12 +3,20 @@
 # agent_discord_allowed_users (Discord user IDs), agent_discord_home_channel, agent_mcp_servers
 # ({name, url, client_id, redirect_port, scope, tools_include}). SOPS (the guest's file): hermes_discord_bot_token,
 # hermes_openrouter_api_key.
-agent_host_home: /opt/data
-agent_host_managed_dir: /etc/hermes-managed
-agent_host_project_dir: /opt/hermes-compose
+# The bot's name: its container, unit, folders, probe file and secrets carry it.
 agent_host_container: hermes
+# The second bot (agent_second_bot in the inventory): playbooks/hermes.yml runs this role again with these set for it.
+agent_host_second: false
+# Only the last run of the role looks at the probe's verdict, which covers both bots.
+agent_host_reads_verdict: "{{ agent_host_second or agent_second_bot is not defined }}"
+agent_host_home: /opt/data
+# The image fixes HOME to /opt/data; for a bot with another home this folder is mounted there. Never the home itself: Hermes
+# refuses to send its credential files by their path under the home only.
+agent_host_user_dir: "/opt/{{ agent_host_container }}-user"
+agent_host_managed_dir: "/etc/{{ agent_host_container }}-managed"
+agent_host_project_dir: "/opt/{{ agent_host_container }}-compose"
 # Copies of Hermes's own settings file that parse (and the broken ones put aside), where the agent cannot write.
-agent_host_config_copies: /var/lib/homelab/hermes-config
+agent_host_config_copies: "/var/lib/homelab/{{ agent_host_container }}-config"
 # The image's own default for HERMES_UID and HERMES_GID.
 agent_host_uid: 10000
 agent_host_context_length: 64000
@@ -67,7 +75,7 @@ agent_host_local:
   model: "{{ agent_model }}"
   base_url: "http://{{ agent_llm_host }}:{{ agent_host_llm_port }}/v1"
 # Memory. Inventory: agent_memory (honcho turns it on), agent_memory_host, agent_memory_workspace, agent_memory_people.
-# SOPS (the guest's file): hermes_honcho_api_key. docs/runbook.md § Memory.
+# SOPS (the guest's file): <bot>_honcho_api_key. docs/runbook.md § Memory.
 agent_host_memory: "{{ agent_memory | default('') }}"
 agent_host_memory_port: 8000
 # agent_memory_family (inventory): Hermes's own notes file, which every person shares, is the family's memory.
@@ -76,6 +84,8 @@ agent_host_memory_workspace: "{{ agent_memory_workspace | default('household') }
 agent_host_memory_ai_peer: hermes
 # Added to a person's name for the memory of what they said outside DMs (files/hermes-memory-split).
 agent_host_memory_public_suffix: "-public"
+# The behaviour checks have one unit and one set of cases, the first bot's.
+agent_host_evals: "{{ agent_host_memory == 'honcho' and not agent_host_second }}"
 agent_host_evals_dir: /var/lib/homelab/hermes-evals
 agent_host_evals_kept: 20
 # Tool servers beside Hermes (agent_tool_servers: name, repo, commit, port, tools_include, and path and env if needed):

@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""The play's second run of agent_host, for agent_second_bot: it takes nothing of the first bot's, the first bot's files stay as
+they are but for one line, and what would leave a bot unwatched or mixed up with the other is refused."""
+import base64
+import difflib
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar, trust_as_template
+
+ROOT = Path(__file__).resolve().parent.parent
+ROLE = ROOT / "roles/agent_host"
+KEYS = {f"{bot}_{key}": f"{bot}-{key}" for bot in ("hermes", "helperbot")
+        for key in ("discord_bot_token", "openrouter_api_key", "honcho_api_key")}
+MAP = {"name": "helperbot", "agent_model": "other-model:4b", "agent_discord_allowed_users": ["100000000000000009"],
+       "agent_discord_home_channel": "100000000000000008", "agent_memory_people": [{"name": "sam", "discord": "100000000000000009"}]}
+# The label Hermes 0.23.6 gives the sandboxes of a bot with this docker_shared_container_key.
+LABEL = "hermes-profile=helperbot-843bd265aef3"
+
+
+def load(path):
+    return DataLoader().load_from_file(str(ROOT / path), trusted_as_template=True)
+
+
+FIRST_PLAY, SECOND_PLAY = load("playbooks/hermes.yml")[1:]
+# The example's host, with every other setting away from the role's default too.
+HOST = {**load("examples/instance/inventory/hosts.yml")["all"]["children"]["agents"]["hosts"]["hermes"],
+        "agent_disabled_toolsets": [], "agent_extra_toolsets": ["kanban"], "agent_discord_auto_thread": False,
+        "agent_discord_thread_require_mention": True, "agent_memory_workspace": "home", "agent_skills": ["one"],
+        "agent_mcp_servers": [{"name": "staging", "url": "https://mcp.example.com", "client_id": "c", "redirect_port": 8765,
+                               "scope": "s", "tools_include": ["t"]}],
+        "contained_guest_probe_fragments": ["hermes", "helperbot"]}
+WITH_SECOND = {**HOST, "agent_second_bot": MAP}
+# What the play finds on the VM.
+FOUND = {"_agent_llm_ip": "100.64.0.9", "_agent_memory_ip": "100.64.0.12", "_agent_llm": {"stdout": "100.64.0.9"},
+         "_agent_managed": {"stat": {"checksum": "abc"}}, "inventory_hostname": "hermes", "edge_secrets": KEYS}
+
+
+def templar(host, second=False, **more):
+    """In the order Ansible gives them: the role's defaults, the inventory, the play's vars, the role's vars."""
+    return Templar(loader=DataLoader(), variables={
+        **load("playbooks/group_vars/all/pins.yml"), **load("roles/agent_host/defaults/main.yml"), **host,
+        **(SECOND_PLAY["vars"] if second else {}), **load("roles/agent_host/vars/main.yml"), **FOUND, **more})
+
+
+def tasks(name):
+    return load(f"roles/agent_host/tasks/{name}.yml")
+
+
+def task(name, file="verify"):
+    return next(t for t in tasks(file) if t["name"] == name)
+
+
+def files(host, second=False):
+    """Every file the role renders for a bot, by its path on the VM."""
+    out = {}
+    for t in [*tasks("main"), *tasks("memory")]:
+        spec = t.get("ansible.builtin.template") or t.get("ansible.builtin.copy") or {}
+        if "dest" not in spec or not ("content" in spec or str(spec["src"]).endswith(".j2")):
+            continue
+        engine = templar(host, second, **t.get("vars", {}))
+        source = spec["content"] if "content" in spec else trust_as_template((ROLE / "templates" / spec["src"]).read_text())
+        out[engine.template(spec["dest"])] = engine.template(source, overrides={"trim_blocks": True})
+    return out
+
+
+def changes(old, new):
+    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+            if not line.startswith(("---", "+++", "@@"))]
+
+
+def held(conditions, engine):
+    return [bool(engine.evaluate_conditional(c)) for c in ([conditions] if isinstance(conditions, str) else conditions)]
+
+
+class Settings(unittest.TestCase):
+    def test_the_second_play_sets_every_name_the_role_reads(self):
+        read = set()
+        for f in ROLE.rglob("*"):
+            if f.is_file() and f.parent.name not in ("files", "local-model-only", "no-calendar-events"):
+                code = re.sub(r"(^|\s)#.*", "", f.read_text())
+                read |= set(re.findall(r"(?<![\w.$])agent_(?!host_)\w+", code))
+        # The two guests both bots use; the map itself; and the workspace, whose agent_host_ name the play sets.
+        others = {"agent_llm_host", "agent_memory_host", "agent_second_bot", "agent_memory_workspace"}
+        self.assertEqual(read - set(SECOND_PLAY["vars"]), others)
+
+    def test_what_the_map_may_hold_is_what_the_play_takes_from_it(self):
+        taken = {k for k, v in SECOND_PLAY["vars"].items() if v == "{{ agent_second_bot.%s }}" % k}
+        everything = {"agent_second_bot": {**MAP, **{k: 1 for k in taken}}}
+        self.assertEqual(self.refused({**HOST, **everything}), [])
+        self.assertTrue(taken >= set(MAP) - {"name"})
+        fixed = {"agent_memory", "agent_tool_servers", "agent_container_memory_mib"}
+        self.assertEqual({k for k in SECOND_PLAY["vars"] if not k.startswith("agent_host_")}, taken | fixed)
+
+    def refused(self, host, **secrets):
+        """The names of the play's own asserts that do not hold."""
+        engine = {"edge_secrets": {**KEYS, **secrets}}
+        return [t["name"] for t in SECOND_PLAY["pre_tasks"] if "ansible.builtin.assert" in t
+                and not all(held(t["ansible.builtin.assert"]["that"], templar(host, True, **{**engine, **t.get("vars", {})})))]
+
+    def test_what_is_refused(self):
+        settings, token = (t["name"] for t in SECOND_PLAY["pre_tasks"] if "ansible.builtin.assert" in t)
+        self.assertEqual(self.refused(WITH_SECOND), [])
+        for change in ({"name": "hermes"}, {"name": "tools"}, {"name": "Helperbot"}, {"name": "a-bot"}, {"name": "a" * 18 + "bot"},
+                       {"agent_modell": "x"}, {"agent_tool_servers": []}, {"agent_memory_workspace": "home"}):
+            with self.subTest(change):
+                self.assertIn(settings, self.refused({**HOST, "agent_second_bot": {**MAP, **change}}))
+        self.assertEqual(self.refused({**WITH_SECOND, "contained_guest_probe_fragments": ["hermes"]}), [settings])
+        self.assertEqual(self.refused(WITH_SECOND, helperbot_discord_bot_token=KEYS["hermes_discord_bot_token"]), [token])
+
+    def test_a_probe_that_merges_the_files_is_refused(self):
+        look = next(t for t in SECOND_PLAY["pre_tasks"] if "ansible.builtin.command" in t)
+        argv = look["ansible.builtin.command"]["argv"]
+        self.assertEqual(argv[-1], "/usr/local/sbin/homelab-probe")
+        with tempfile.NamedTemporaryFile("w") as f:
+            for text, code in (("def with_fragments(config):\n", 1), ("def by_file(config):\n", 0)):
+                f.seek(0)
+                f.truncate()
+                f.write(text)
+                f.flush()
+                self.assertEqual(subprocess.run([*argv[:-1], f.name], check=False).returncode, code)
+
+
+class Files(unittest.TestCase):
+    maxDiff = None
+
+    def test_a_second_bot_changes_one_line_of_the_first_ones_files(self):
+        alone, beside = files(HOST), files(WITH_SECOND)
+        self.assertEqual(set(alone), set(beside))
+        self.assertEqual({p: changes(alone[p], beside[p]) for p in alone if alone[p] != beside[p]}, {
+            "/etc/systemd/system/hermes.service": [
+                "-ExecStartPre=/bin/sh -c 'docker ps -aq --filter label=hermes-agent=1 | xargs -r docker rm -f'",
+                "+ExecStartPre=/bin/sh -c 'docker ps -aq --filter label=hermes-agent=1 --filter label=hermes-profile=default"
+                " | xargs -r docker rm -f'"]})
+
+    def test_the_second_bot_is_a_new_host_with_the_maps_settings_and_names_of_its_own(self):
+        """Compared with a host that has only the map's settings, so nothing of the first bot's can be in it."""
+        new_host = {**{k: v for k, v in MAP.items() if k != "name"}, "agent_memory": "honcho",
+                    **{k: HOST[k] for k in ("agent_llm_host", "agent_memory_host")}}
+        new, second = files(new_host), files(WITH_SECOND, second=True)
+        paths = {"/etc/hermes-managed/": "/etc/helperbot-managed/", "/opt/hermes-compose/": "/opt/helperbot-compose/",
+                 "/etc/systemd/system/hermes.": "/etc/systemd/system/helperbot.", "/etc/homelab/probe.d/hermes.": "/etc/homelab/probe.d/helperbot.",
+                 "/opt/data/": "/opt/helperbot/"}
+        renamed = {}
+        for path, text in new.items():
+            for old, name in paths.items():
+                path = path.replace(old, name)
+            for old, name in {**paths, "/opt/data": "/opt/helperbot", "/var/lib/homelab/hermes-config": "/var/lib/homelab/helperbot-config"}.items():
+                text = text.replace(old, name)
+            renamed[path] = text
+        self.assertEqual(set(renamed), set(second))
+        self.assertEqual({p: changes(renamed[p], second[p]) for p in second if renamed[p] != second[p]}, {
+            "/etc/helperbot-managed/config.yaml": ["+  docker_shared_container_key: helperbot"],
+            "/etc/helperbot-managed/hermes.env": [
+                "+HERMES_HOME=/opt/helperbot", "+HERMES_WRITE_SAFE_ROOT=/opt/helperbot",
+                "-DISCORD_BOT_TOKEN=hermes-discord_bot_token", "+DISCORD_BOT_TOKEN=helperbot-discord_bot_token",
+                "-OPENROUTER_API_KEY=hermes-openrouter_api_key", "-HONCHO_API_KEY=hermes-honcho_api_key",
+                "+OPENROUTER_API_KEY=helperbot-openrouter_api_key", "+HONCHO_API_KEY=helperbot-honcho_api_key"],
+            "/etc/helperbot-managed/honcho.json": [
+                '-  "aiPeer": "hermes",', '+  "aiPeer": "helperbot",', '-  "workspace": "household"', '+  "workspace": "helperbot"'],
+            "/etc/homelab/probe.d/helperbot.json": [
+                '-        "container": "hermes",', '+        "container": "helperbot",', '+    "name": "helperbot",'],
+            "/opt/helperbot-compose/compose.yaml": [
+                "-name: hermes", "+name: helperbot", "-  hermes:", "+  helperbot:",
+                "-    container_name: hermes", "+    container_name: helperbot", "+      - /opt/helperbot-user:/opt/data"],
+            "/etc/systemd/system/helperbot.service": [
+                "-Description=Hermes Agent (Compose project hermes)", "+Description=Hermes Agent (Compose project helperbot)",
+                "-ExecStartPre=/bin/sh -c 'docker ps -aq --filter label=hermes-agent=1 | xargs -r docker rm -f'",
+                f"+ExecStartPre=/bin/sh -c 'docker ps -aq --filter label=hermes-agent=1 --filter label={LABEL} | xargs -r docker rm -f'"]})
+
+    def test_the_home_has_one_path_in_the_container(self):
+        """Hermes keeps its credential files out of a chat by their path under its home: a second path would get around that."""
+        compose = yaml.safe_load(files(WITH_SECOND, second=True)["/opt/helperbot-compose/compose.yaml"])["services"]["helperbot"]
+        sources = [v.split(":")[0] for v in compose["volumes"]]
+        self.assertEqual(sources.count("/opt/helperbot"), 1)
+        self.assertNotIn("/opt/data", sources)
+
+    def test_no_name_in_the_tasks_is_fixed_to_the_first_bot(self):
+        # The evals and the tools project are the first bot's only; hermes-config-guard is one script for both.
+        fixed = re.compile(r"hermes\.service(?!\.j2)|/hermes\.service|probe\.d/hermes|hermes-managed|hermes-compose|homelab/hermes-config"
+                           r"|edge_secrets\.hermes_|name: hermes\b|/opt/data")
+        found = []
+        for f in (*(ROLE / "tasks").iterdir(), *(ROLE / "handlers").iterdir(), *(ROLE / "templates").iterdir()):
+            if f.name in ("evals.yml", "tools.yml", "hermes-evals.service.j2", "tools.service.j2", "tools-compose.yaml.j2"):
+                continue
+            found += [f"{f.name}: {line.strip()}" for line in f.read_text().splitlines()
+                      if fixed.search(line) and not line.lstrip().startswith(("#", "- name:"))]
+        self.assertEqual(found, ["compose.yaml.j2: - {{ agent_host_user_dir }}:/opt/data"])
+
+
+class Deploy(unittest.TestCase):
+    def test_a_unit_that_would_remove_other_sandboxes_than_its_bots_fails(self):
+        check = task("The unit's filter is the label this bot's sandboxes get")
+        for second, label in ((False, "hermes-profile=default"), (True, LABEL)):
+            self.assertIn(f"--filter label={label} ", files(WITH_SECOND, second)[f"/etc/systemd/system/{'helperbot' if second else 'hermes'}.service"])
+            for said, failed in ((label, False), ("hermes-profile=other", True), ("", True)):
+                with self.subTest(second=second, said=said):
+                    result = {"rc": 0, "stdout_lines": ["a warning", said] if said else []}
+                    self.assertEqual(held(check["failed_when"], templar(WITH_SECOND, second, _agent_sandbox_label=result)), [failed])
+        self.assertEqual(held(check["when"], templar(HOST, ansible_check_mode=False)), [False])
+
+    def test_a_skill_folder_outside_the_second_bots_home_fails(self):
+        check = task("The second bot's own settings name no skill folder outside its home")
+        self.assertEqual((held(check["when"], templar(WITH_SECOND)), held(check["when"], templar(WITH_SECOND, True))), ([False], [True]))
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "config.yaml"
+            for text, code in (("a: 1\n", 0), ("skills:\n", 0), ("skills: {external_dirs: [], trusted_project_dirs: []}\n", 0),
+                               ("skills: {external_dirs: [~/skills]}\n", 1), ("skills: {trusted_project_dirs: [/opt/data/p]}\n", 1)):
+                config.write_text(text)
+                ran = subprocess.run([sys.executable, "-", str(config)], input=check["ansible.builtin.command"]["stdin"],
+                                     capture_output=True, text=True, check=False)
+                self.assertEqual(ran.returncode, code, text + ran.stderr)
+
+    def test_the_last_run_reads_the_verdict_of_both(self):
+        read = task("Read it")
+        for host, second, reads in ((HOST, False, True), (WITH_SECOND, False, False), (WITH_SECOND, True, True)):
+            self.assertEqual(held(read["when"], templar(host, second, ansible_check_mode=False)), [reads])
+        for cause, failed in (("ok", False), ("mcp-auth-staging", False), ("helperbot-mcp-auth-staging", False),
+                              ("helperbot-hermes", True), ("hermes", True), ("probe-config", True)):
+            verdict = {"content": base64.b64encode(f"1700000000 {cause}\n".encode()).decode()}
+            self.assertEqual(held(read["failed_when"], templar(WITH_SECOND, True, _agent_verdict=verdict)), [failed], cause)
+
+    def test_nothing_restarts_before_the_unit_is_there(self):
+        """The second run's handler guard is open from the start: the first run registered the unit."""
+        main = tasks("main")
+        names = [t["name"] for t in main]
+        unit, end = names.index("The unit that starts it"), names.index("A check of a bot the VM does not have yet ends here")
+        early = [t["ansible.builtin.include_tasks"] for t in main[:end] if "ansible.builtin.include_tasks" in t]
+        self.assertEqual(early, ["memory.yml", "tools.yml"])
+        flushes = [f for f in early if any(t.get("ansible.builtin.meta") == "flush_handlers" for t in tasks(f[:-4]))]
+        self.assertEqual(flushes, ["tools.yml"])
+        self.assertEqual(held(main[names.index("Hermes's tool servers")]["when"], templar(WITH_SECOND, True)), [False])
+        self.assertLess(unit, end)
+        self.assertEqual(main[end + 1]["ansible.builtin.meta"], "flush_handlers")
+        for check, there, ends in ((True, False, True), (True, True, False), (False, False, False)):
+            engine = templar(WITH_SECOND, True, ansible_check_mode=check, _agent_unit={"stat": {"exists": there}})
+            self.assertEqual(held(main[end]["when"], engine), [ends])
+
+
+if __name__ == "__main__":
+    unittest.main()

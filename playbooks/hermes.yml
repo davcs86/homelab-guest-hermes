@@ -16,3 +16,79 @@
     - name: Hermes Agent
       ansible.builtin.import_role:
         name: agent_host
+
+# The same role again for agent_second_bot, a map on the same host: `name`, and settings under the names the role reads.
+- name: Configure the second bot
+  hosts: agents
+  become: true
+  gather_facts: false
+  vars:
+    # Every setting the role reads. One the map leaves out is undefined here, so the role's own default applies and never the
+    # first bot's value. agent_llm_host and agent_memory_host are the same for both.
+    agent_model: "{{ agent_second_bot.agent_model }}"
+    agent_disabled_toolsets: "{{ agent_second_bot.agent_disabled_toolsets }}"
+    agent_extra_toolsets: "{{ agent_second_bot.agent_extra_toolsets }}"
+    agent_skills: "{{ agent_second_bot.agent_skills }}"
+    agent_mcp_servers: "{{ agent_second_bot.agent_mcp_servers }}"
+    agent_local_model_only: "{{ agent_second_bot.agent_local_model_only }}"
+    agent_super_agent: "{{ agent_second_bot.agent_super_agent }}"
+    agent_discord_allowed_users: "{{ agent_second_bot.agent_discord_allowed_users }}"
+    agent_discord_home_channel: "{{ agent_second_bot.agent_discord_home_channel }}"
+    agent_discord_admins: "{{ agent_second_bot.agent_discord_admins }}"
+    agent_discord_auto_thread: "{{ agent_second_bot.agent_discord_auto_thread }}"
+    agent_discord_free_response_channels: "{{ agent_second_bot.agent_discord_free_response_channels }}"
+    agent_discord_ignored_channels: "{{ agent_second_bot.agent_discord_ignored_channels }}"
+    agent_discord_thread_require_mention: "{{ agent_second_bot.agent_discord_thread_require_mention }}"
+    agent_memory_people: "{{ agent_second_bot.agent_memory_people }}"
+    agent_memory_family: "{{ agent_second_bot.agent_memory_family }}"
+    # Not the map's to set: Honcho in a workspace of the bot's own, and no tool servers (the VM has one project of them).
+    agent_memory: honcho
+    agent_tool_servers: []
+    agent_container_memory_mib: {}
+    agent_host_second: true
+    agent_host_container: "{{ agent_second_bot.name }}"
+    agent_host_home: "/opt/{{ agent_second_bot.name }}"
+    agent_host_memory_workspace: "{{ agent_second_bot.name }}"
+    agent_host_memory_ai_peer: "{{ agent_second_bot.name }}"
+  pre_tasks:
+    - name: Without a second bot nothing follows
+      ansible.builtin.meta: end_host
+      when: agent_second_bot is not defined
+
+    # No folder, unit or container of the VM ends in "bot", so the name cannot collide with one.
+    - name: The second bot has a name of its own, settings the role knows, and a file the VM's probe reads
+      ansible.builtin.assert:
+        that:
+          - agent_second_bot.name | default('') is match('^[a-z][a-z0-9]{0,16}bot$')
+          - _unknown | length == 0
+          - agent_second_bot.name | default('') in contained_guest_probe_fragments | default([])
+        fail_msg: >-
+          {{ inventory_hostname }}'s agent_second_bot needs a name of lower-case letters and digits, 20 at most, that ends in "bot" and
+          is also in contained_guest_probe_fragments (or nobody watches that bot), and holds only settings a second bot can
+          have{{ ', not ' ~ _unknown | join(', ') if _unknown else '' }} (docs/runbook.md)
+        quiet: true
+      vars:
+        _unknown: >-
+          {{ agent_second_bot | list | difference(['name', 'agent_model', 'agent_disabled_toolsets', 'agent_extra_toolsets', 'agent_skills',
+             'agent_mcp_servers', 'agent_local_model_only', 'agent_super_agent', 'agent_discord_allowed_users', 'agent_discord_home_channel',
+             'agent_discord_admins', 'agent_discord_auto_thread', 'agent_discord_free_response_channels', 'agent_discord_ignored_channels',
+             'agent_discord_thread_require_mention', 'agent_memory_people', 'agent_memory_family']) }}
+
+    # An older probe merges the bots' files: the first bot could be down under a verdict of ok. In a check the VM's play wrote nothing yet.
+    - name: The VM's probe checks each bot by itself (else converge the VM with a newer homelab-proxmox)
+      ansible.builtin.command:
+        argv: [grep, -qF, "def by_file(", /usr/local/sbin/homelab-probe]
+      changed_when: false
+      when: not ansible_check_mode
+
+    # With one token both bots would answer every message. The message names keys only: a failed task can print it.
+    - name: The two bots have Discord tokens of their own
+      ansible.builtin.assert:
+        that: edge_secrets[agent_second_bot.name ~ '_discord_bot_token'] | default('') != edge_secrets.hermes_discord_bot_token
+        fail_msg: "{{ agent_second_bot.name }}_discord_bot_token is the same as hermes_discord_bot_token"
+        quiet: true
+      no_log: true
+  tasks:
+    - name: The second bot's Hermes
+      ansible.builtin.import_role:
+        name: agent_host

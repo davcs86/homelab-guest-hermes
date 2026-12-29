@@ -51,6 +51,36 @@
     or (_agent_super_agent_status.stdout | from_json).host_issues | length > 0
   when: agent_host_super_agent | bool and not ansible_check_mode
 
+# Two bots share the VM's Docker daemon: a unit whose filter is not its bot's label leaves sandboxes behind, or removes the other's.
+- name: The unit's filter is the label this bot's sandboxes get
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-"]
+    stdin: |
+      from hermes_cli.config import load_config_readonly
+      from terminal_backends.docker import _container_identity
+      terminal = (load_config_readonly() or {}).get("terminal") or {}
+      print("hermes-profile=" + _container_identity(str(terminal.get("docker_shared_container_key") or "")))
+  register: _agent_sandbox_label
+  changed_when: false
+  failed_when: _agent_sandbox_label.rc != 0 or _agent_sandbox_label.stdout_lines | last | default('') != agent_host_sandbox_label
+  when: agent_second_bot is defined and not ansible_check_mode
+
+# Hermes hands these folders to the VM's Docker daemon, where /opt/data is the first bot's home, not this one's user folder.
+# It reads them from the bot's own file only, so they cannot be pinned.
+- name: The second bot's own settings name no skill folder outside its home
+  ansible.builtin.command:
+    argv: [python3, "-", "{{ agent_host_home }}/config.yaml"]
+    stdin: |
+      import sys, yaml
+      with open(sys.argv[1], encoding="utf-8") as f:
+          skills = (yaml.safe_load(f) or {}).get("skills") or {}
+      named = [k for k in ("external_dirs", "trusted_project_dirs") if skills.get(k)]
+      sys.exit("skills." + " and skills.".join(named) + " must be empty in " + sys.argv[1] if named else 0)
+  changed_when: false
+  check_mode: false
+  when: agent_host_second
+
 - name: The container publishes no port
   ansible.builtin.command: docker port {{ agent_host_container }}
   register: _agent_ports
@@ -93,22 +123,23 @@
       {{ _agent_skills.files | default([]) | map(attribute='path') | map('dirname') | map('basename')
          | difference(['hermes-agent'] + (agent_skills | default([]))) | list }}
 
+# With a second bot only its run looks: until that run has written its file, the probe says probe-config.
 - name: The probe's verdict now
   ansible.builtin.systemd_service:
     name: homelab-probe.service
     state: restarted
   changed_when: false
-  when: not ansible_check_mode
+  when: agent_host_reads_verdict | bool and not ansible_check_mode
 
 - name: Read it
   ansible.builtin.slurp:
     src: /run/homelab/heartbeat
   register: _agent_verdict
-  when: not ansible_check_mode
-  failed_when: (_agent_verdict.content | b64decode | trim).split() | last is not match('^(ok|mcp-auth-.*)$')
+  when: agent_host_reads_verdict | bool and not ansible_check_mode
+  failed_when: (_agent_verdict.content | b64decode | trim).split() | last is not match('^(ok|([a-z0-9]+-)?mcp-auth-.*)$')
 
 # Signing in to an MCP server is the owner's, in a browser, after this run: the heartbeat stays red until then.
 - name: An MCP server still waits for the owner's sign-in
   ansible.builtin.debug:
     msg: "{{ (_agent_verdict.content | b64decode | trim).split() | last }}: sign Hermes in (docs/runbook.md)"
-  when: not ansible_check_mode and (_agent_verdict.content | b64decode | trim).split() | last != 'ok'
+  when: agent_host_reads_verdict | bool and not ansible_check_mode and (_agent_verdict.content | b64decode | trim).split() | last != 'ok'

@@ -1,7 +1,7 @@
 # Written by homelab-guest-hermes (agent_host). No port is published: nothing of Hermes listens on the LAN or the tailnet.
-name: hermes
+name: {{ agent_host_container }}
 services:
-  hermes:
+  {{ agent_host_container }}:
     image: {{ agent_host_image }}
     container_name: {{ agent_host_container }}
     command: ["gateway", "run"]
@@ -16,6 +16,9 @@ services:
     volumes:
       # The same absolute path on both sides: Hermes hands the VM's Docker daemon paths under it for the sandbox's mounts.
       - {{ agent_host_home }}:{{ agent_host_home }}
+{% if agent_host_second %}
+      - {{ agent_host_user_dir }}:/opt/data
+{% endif %}
       - {{ agent_host_managed_dir }}/config.yaml:/etc/hermes/config.yaml:ro
       - {{ agent_host_managed_dir }}/health.py:/etc/hermes/homelab-health.py:ro
       - /var/run/docker.sock:/var/run/docker.sock
