@@ -35,6 +35,7 @@ Who may use it, where, and with what (all optional):
 | `agent_model_aliases: {big: {provider: openrouter, model: example/model-1}}` | `/model big` switches a chat to that model. A small local model misspells a long model name when it tells a person the command |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
+| `agent_apps_read_only: true` | The plugin `files/apps-read-only` lets the bot read a connected Gmail and Google Calendar and write mail drafts. Every other call to a connected app is refused, so also a new tool and an app it does not list: read what it does, then add it to `ALLOWED`. It changes no event, not even without guests. It does not cover an MCP server |
 | `agent_super_agent: true` | The plugin `hermes-super-agent`, at `pins.yml`'s commit, governs the Discord chats |
 
 **Super-agent** hands long work to background subagents and keeps a ledger of it in

@@ -367,6 +367,15 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
         self.addCleanup(self.allow, "git-shell -c \"$SSH_ORIGINAL_COMMAND\"")
         self.assertNotEqual(sh("systemctl", "start", f"{BOT}-data.service", ok=False).returncode, 0)
 
+    def test_5_connection_that_dies_ends_the_sync(self):
+        """The other end stops answering, as when the VM's networks change under a connection."""
+        self.allow("kill -STOP $PPID; sleep 90; kill -KILL $PPID")
+        self.addCleanup(self.allow, "git-shell -c \"$SSH_ORIGINAL_COMMAND\"")
+        begun = time.monotonic()
+        self.assertNotEqual(sh("systemctl", "start", f"{BOT}-data.service", ok=False).returncode, 0)
+        self.assertLess(time.monotonic() - begun, 60)
+        self.assertEqual(sh("systemctl", "show", "-p", "Result", "--value", f"{BOT}-data.service").stdout.strip(), "exit-code", "SSH ended it, not systemd")
+
     def test_6_no_rule_no_bot(self):
         rule = Path(f"/etc/homelab/{BOT}-net.nft")
         good = rule.read_text()
