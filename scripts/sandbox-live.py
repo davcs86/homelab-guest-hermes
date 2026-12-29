@@ -23,7 +23,7 @@ spec = importlib.util.spec_from_file_location("second_bot", ROOT / "scripts/herm
 second_bot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(second_bot)
 
-BOT, BRIDGE, TABLE = "helperbot", "br-843bd265s", "agent-helperbot"
+BOT, TABLE = "helperbot", "agent-helperbot"
 LLM, RESOLVER, LINK, SERVICE = "100.64.0.9", "100.64.0.53", "100.64.0.1", 8099
 REPOS, PORT = Path("/srv/sandbox-live"), 2222
 COMPOSE = Path(f"/opt/{BOT}-compose/compose.yaml")
@@ -183,6 +183,8 @@ class Live(unittest.TestCase):
         compose = yaml.safe_load(COMPOSE.read_text())
         cls.wanted = json.loads(json.dumps(compose))
         compose["services"][BOT] |= {"entrypoint": ["sleep", "infinity"], "command": []}
+        # NOT in the role yet, an open question: Chromium's own sandbox calls chroot, which Docker's filter allows only with this capability.
+        compose["services"][f"{BOT}-browser"]["cap_add"] = ["SYS_CHROOT"]
         COMPOSE.write_text(yaml.safe_dump(compose))
 
     @classmethod
@@ -432,6 +434,16 @@ print("SEEN", registry.dispatch("mcp__web_pages__browser_snapshot", {}))
 """).stdout
         self.assertIn("A real page", out)
         self.assertIn("42", out.split("SEEN")[1])
+        # What each process may do, and in how many user namespaces they are: a page's process has none of the container's rights.
+        look = """
+const fs = require("fs");
+for (const p of fs.readdirSync("/proc").filter(n => +n)) try {
+  const kind = (fs.readFileSync(`/proc/${p}/cmdline`, "latin1").match(/--type=[a-z-]+/) || ["server or browser"])[0];
+  const status = fs.readFileSync(`/proc/${p}/status`, "latin1").match(/^(CapEff|NoNewPrivs|Seccomp):.*/gm).join(" ").replace(/\\s+/g, " ");
+  let user = "?"; try { user = fs.readlinkSync(`/proc/${p}/ns/user`); } catch {}
+  console.log(kind, status, user);
+} catch {}"""
+        print("the browser's processes:", sh("docker", "exec", f"{BOT}-browser", "node", "-e", look).stdout, sep="\n", file=sys.stderr)
         processes = sh("docker", "top", f"{BOT}-browser", "-eo", "args").stdout
         self.assertIn("--type=renderer", processes)
         self.assertNotIn("no-sandbox", processes)
