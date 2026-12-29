@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Keeps a bot's folder and a repository's main branch the same: `agent-data-sync <folder> <remote> <author>`. <folder>/files is
+what the bot's commands write, <folder>/git the history, which they never see. Files whose path has a name that begins
+with a dot, and links, stay on the machine. A conflict changes neither the folder nor main: the bot's side goes to the branch
+`conflict`, and merging that into main ends it. <folder>/git/synced is as old as the last run that ended well."""
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+LARGEST = 20 * 2**20
+
+
+class Stop(Exception):
+    pass
+
+
+class Sync:
+    def __init__(self, folder, remote, author):
+        self.files, self.dir, self.remote = Path(folder, "files"), Path(folder, "git"), remote
+        # Nothing of the machine's or the user's Git settings, no hook, no helper, no question.
+        self.env = {**{k: os.environ[k] for k in ("PATH", "GIT_SSH_COMMAND") if k in os.environ}, "HOME": "/nonexistent", "LC_ALL": "C",
+                    "GIT_DIR": str(self.dir), "GIT_WORK_TREE": str(self.files), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": author, "GIT_AUTHOR_EMAIL": f"{author}@localhost",
+                    "GIT_COMMITTER_NAME": author, "GIT_COMMITTER_EMAIL": f"{author}@localhost"}
+
+    # Never `git add`, `status` or `diff`: they enter a repository a command made in the folder and run what its settings name.
+    def git(self, *args, stdin=b"", ok=(0,)):
+        argv = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-c", "gc.autoDetach=false",
+                "-c", "maintenance.autoDetach=false", *args]
+        r = subprocess.run(argv, cwd=self.files, env=self.env, input=stdin, capture_output=True, check=False)
+        if r.returncode not in ok:
+            raise Stop(f"git {args[0]}: {r.stderr.decode(errors='replace').strip()[-600:]}")
+        return r.returncode, r.stdout
+
+    def commit_of(self, ref):
+        return self.git("rev-parse", "--verify", "--quiet", ref + "^{commit}", ok=(0, 1))[1].decode().strip()
+
+    def fetch(self):
+        self.git("fetch", "--quiet", "--no-recurse-submodules", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
+        return self.commit_of("refs/remotes/origin/main")
+
+    def push(self, branch):
+        self.git("push", "--quiet", "--recurse-submodules=no", "origin", f"refs/heads/main:refs/heads/{branch}")
+
+    def prepare(self):
+        """The history's folder, and on a first run the repository's files in an empty folder."""
+        if not (self.dir / "HEAD").exists():
+            self.git("init", "--quiet", "--initial-branch=main")
+        # One run at a time (a systemd unit): a lock is what a killed run left.
+        for lock in self.dir.rglob("*.lock"):
+            lock.unlink()
+        self.git("config", "remote.origin.url", self.remote)
+        # Over every .gitattributes: no filter, merge driver or conversion.
+        (self.dir / "info").mkdir(exist_ok=True)
+        (self.dir / "info/attributes").write_text("* !filter !merge !diff !ident !working-tree-encoding !text !eol\n")
+        if self.commit_of("refs/heads/main"):
+            return
+        if any(self.files.iterdir()):
+            raise Stop("there is no history yet and the folder is not empty: empty it, or it could undo what main holds")
+        theirs = self.fetch()
+        self.git("read-tree", "--reset", "-u", "--no-recurse-submodules", theirs)
+        self.git("update-ref", "refs/heads/main", theirs)
+
+    def kept(self):
+        """Every plain file whose path has no name that begins with a dot."""
+        def broken(error):
+            raise Stop(f"a folder cannot be read: {error}")
+        for top, folders, names in os.walk(os.fsencode(self.files), onerror=broken):
+            folders[:] = [f for f in folders if not f.startswith(b".")]
+            for name in names:
+                path = os.path.join(top, name)
+                if not name.startswith(b".") and stat.S_ISREG(os.lstat(path).st_mode):
+                    yield os.path.relpath(path, os.fsencode(self.files))
+
+    def plain(self, name):
+        try:
+            found = os.lstat(os.path.join(os.fsencode(self.files), name))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        if stat.S_ISREG(found.st_mode) and found.st_size > LARGEST:
+            raise Stop(f"{os.fsdecode(name)} is larger than {LARGEST // 2**20} MB")
+        return stat.S_ISREG(found.st_mode)
+
+    def commit(self):
+        """What the folder holds now, as a commit on main if it differs from the last one."""
+        tracked = [n for n in self.git("ls-files", "-z")[1].split(b"\0") if n]
+        names = sorted({n for n in {*tracked, *self.kept()} if self.plain(n)})
+        if not names:
+            raise Stop("the folder is empty: that would delete everything in main")
+        gone = sorted(set(tracked) - set(names))
+        self.git("update-index", "-z", "--force-remove", "--stdin", stdin=b"".join(n + b"\0" for n in gone))
+        self.git("update-index", "-z", "--add", "--replace", "--stdin", stdin=b"".join(n + b"\0" for n in names))
+        # A link or a repository can still take a file's place between the look and the read.
+        if any(e and not e.startswith((b"100644 ", b"100755 ")) for e in self.git("ls-files", "-s", "-z")[1].split(b"\0")):
+            raise Stop("a file became a link or a repository during the run")
+        tree, ours = self.git("write-tree")[1].decode().strip(), self.commit_of("refs/heads/main")
+        if tree != self.git("rev-parse", ours + "^{tree}")[1].decode().strip():
+            ours = self.git("commit-tree", "-p", ours, "-m", "What the bot changed", tree)[1].decode().strip()
+            self.git("update-ref", "refs/heads/main", ours)
+        return ours
+
+    def merge(self, ours, theirs):
+        """The owner's commits brought into the folder. The merge itself happens outside it."""
+        code, out = self.git("merge-tree", "--write-tree", "--no-messages", ours, theirs, ok=(0, 1))
+        if code:
+            self.push("conflict")
+            raise Stop("main holds another change of the same lines: merge the branch `conflict` into main with a merge commit")
+        merged = self.git("commit-tree", "-p", ours, "-p", theirs, "-m", "Merge main", out.decode().strip())[1].decode().strip()
+        self.git("read-tree", "-m", "-u", "--no-recurse-submodules", ours, merged)
+        self.git("update-ref", "refs/heads/main", merged)
+        return merged
+
+    def run(self):
+        self.prepare()
+        ours, theirs = self.commit(), self.fetch()
+        if self.git("merge-base", "--is-ancestor", theirs, ours, ok=(0, 1))[0]:
+            ours = self.merge(ours, theirs)
+        if ours != theirs:
+            self.push("main")
+        (self.dir / "synced").touch()
+
+
+def main():
+    try:
+        Sync(*sys.argv[1:4]).run()
+    except (Stop, OSError) as e:
+        sys.exit(f"agent-data-sync: {e}")
+
+
+if __name__ == "__main__":
+    main()
