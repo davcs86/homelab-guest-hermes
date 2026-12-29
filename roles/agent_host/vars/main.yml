@@ -122,13 +122,34 @@ agent_host_sandbox_label: >-
 agent_host_managed_second:
   terminal:
     docker_shared_container_key: "{{ agent_host_container }}"
+# The Docker networks with a way out, which the bot's table limits. An interface's name has 15 characters, and the VM's own table
+# lets br-* in.
+agent_host_open_networks: >-
+  {{ [{'name': agent_host_container ~ '-sandbox', 'bridge': 'br-' ~ (agent_host_container | hash('sha256'))[:8] ~ 's'}] if agent_host_sandbox else [] }}
+# The same set the VM's own table drops (homelab-proxmox, contained_guest).
+agent_host_nonpublic: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3]
+agent_host_github: ssh://git@ssh.github.com:443    # the VM lets out no port 22
+agent_host_ssh: >-
+  /usr/bin/ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+  -o UserKnownHostsFile={{ agent_host_keys_dir }}/known_hosts
+agent_host_managed_sandbox:
+  terminal:
+    docker_network: true
+    docker_extra_args:
+      - "--network={{ agent_host_container }}-sandbox"
+      - "--dns={{ agent_host_lan_resolver }}"
+      - "--cgroup-parent={{ agent_host_sandbox_slice }}"
+    docker_volumes: ["{{ agent_host_data_dir }}/files:{{ agent_host_sandbox.mount | default('') }}"]
+    container_memory: "{{ agent_host_sandbox.memory_mib | default(0) | int }}"
+    credential_files: []
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
      | combine(agent_host_managed_toolsets if agent_host_extra_toolsets | length > 0 else {})
      | combine(agent_host_managed_super_agent if agent_host_super_agent | bool else {}, recursive=true)
      | combine(agent_host_managed_local_model_only if agent_host_local_model_only | bool else {}, recursive=true)
-     | combine(agent_host_managed_second if agent_host_second else {}, recursive=true) }}
+     | combine(agent_host_managed_second if agent_host_second else {}, recursive=true)
+     | combine(agent_host_managed_sandbox if agent_host_sandbox else {}, recursive=true) }}
 # Honcho's plugin reads this file; mounted read-only over Hermes's home, where the agent could otherwise rewrite it.
 agent_host_memory_aliases: >-
   {%- set out = {} -%}

@@ -1,0 +1,10 @@
+# Written by homelab-guest-hermes (agent_host).
+[Unit]
+Description=Every ten minutes: {{ agent_host_container }}-data.service
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

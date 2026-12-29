@@ -48,7 +48,17 @@ agent_host_super_agent: "{{ agent_super_agent | default(false) }}"
 agent_host_super_agent_turn_soft_seconds: 300
 agent_host_super_agent_turn_hard_seconds: 900
 agent_host_image: "nousresearch/hermes-agent:v{{ hermes_version }}@sha256:{{ hermes_image_sha256 }}"
-agent_host_sandbox_image: "nousresearch/hermes-sandbox:v{{ hermes_version }}-desktop@sha256:{{ hermes_sandbox_image_sha256 }}"
+agent_host_sandbox_image: >-
+  {{ 'homelab-sandbox/' ~ agent_host_container ~ ':' ~ agent_host_sandbox.commit if agent_host_sandbox
+     else 'nousresearch/hermes-sandbox:v' ~ hermes_version ~ '-desktop@sha256:' ~ hermes_sandbox_image_sha256 }}
+# A second bot's commands in an image of the instance's own, with a kept folder and the internet: {repo, commit, dockerfile,
+# mount, data_repo, memory_mib}. Without it they run in Hermes's image, with no network and nothing kept.
+agent_host_sandbox: "{{ agent_sandbox | default({}) }}"
+agent_host_lan_resolver: "{{ agent_lan_resolver | default('') }}"
+agent_host_sandbox_slice: "{{ agent_host_container }}-sandboxes.slice"
+# files/ is what the commands write; git/, which they never see, is its history.
+agent_host_data_dir: "/opt/{{ agent_host_container }}-data"
+agent_host_keys_dir: "/etc/homelab/{{ agent_host_container }}-keys"
 # Every background task Hermes names; each is pinned to the local model so none falls back to a cloud provider.
 agent_host_auxiliary_tasks:
   - vision

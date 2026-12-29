@@ -5,7 +5,12 @@ services:
     image: {{ agent_host_image }}
     container_name: {{ agent_host_container }}
     command: ["gateway", "run"]
+{% if agent_host_sandbox %}
+    # With any other policy Docker starts it after a crash of the VM without asking the unit, which waits for the network rule.
+    restart: "no"
+{% else %}
     restart: unless-stopped
+{% endif %}
     env_file:
       - {{ agent_host_managed_dir }}/hermes.env
     extra_hosts:
@@ -22,6 +27,10 @@ services:
       - {{ agent_host_managed_dir }}/config.yaml:/etc/hermes/config.yaml:ro
       - {{ agent_host_managed_dir }}/health.py:/etc/hermes/homelab-health.py:ro
       - /var/run/docker.sock:/var/run/docker.sock
+{% if agent_host_sandbox %}
+      # The same path as on the VM: Hermes looks there for a file a command made, to send it to the chat.
+      - {{ agent_host_data_dir }}/files:{{ agent_host_data_dir }}/files:ro
+{% endif %}
 {% if agent_host_memory == 'honcho' %}
       - {{ agent_host_managed_dir }}/honcho.json:{{ agent_host_home }}/honcho.json:ro
 {% endif %}

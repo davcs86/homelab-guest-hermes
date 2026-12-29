@@ -1,0 +1,18 @@
+# Written by homelab-guest-hermes (agent_host). Loaded before Docker starts, and after Debian's nftables.service where that is
+# enabled: its file starts with flush ruleset. The bot's unit requires this one: no rule, no bot.
+[Unit]
+Description=What {{ agent_host_container }}'s containers may reach (table inet agent-{{ agent_host_container }})
+DefaultDependencies=no
+Wants=network-pre.target
+After=nftables.service
+Before=network-pre.target docker.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/homelab/{{ agent_host_container }}-net.nft
+ExecReload=/usr/sbin/nft -f /etc/homelab/{{ agent_host_container }}-net.nft
+
+[Install]
+WantedBy=sysinit.target

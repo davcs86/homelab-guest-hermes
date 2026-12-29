@@ -66,6 +66,27 @@
   failed_when: _agent_sandbox_label.rc != 0 or _agent_sandbox_label.stdout_lines | last | default('') != agent_host_sandbox_label
   when: agent_second_bot is defined and not ansible_check_mode
 
+# Both guests answer the VM, so silence here is the rule's work.
+- name: The network of the bot's commands reaches the internet and neither the model nor the memory
+  ansible.builtin.command:
+    argv: [docker, run, --rm, -i, "--network={{ agent_host_container }}-sandbox", "--dns={{ agent_host_lan_resolver }}",
+           --entrypoint, /opt/hermes/.venv/bin/python, "{{ agent_host_image }}", "-", "{{ _agent_llm_ip }}:{{ agent_host_llm_port }}",
+           "{{ _agent_memory_ip }}:{{ agent_host_memory_port }}"]
+    stdin: |
+      import socket, sys
+      def answers(address):
+          host, port = address.rsplit(":", 1)
+          try:
+              socket.create_connection((host, int(port)), 5).close()
+              return True
+          except OSError:
+              return False
+      assert answers("github.com:443"), "the internet does not answer"
+      for address in sys.argv[1:]:
+          assert not answers(address), address + " answers"
+  changed_when: false
+  when: agent_host_sandbox | length > 0 and not ansible_check_mode
+
 # Hermes hands these folders to the VM's Docker daemon, where /opt/data is the first bot's home, not this one's user folder.
 # It reads them from the bot's own file only, so they cannot be pinned.
 - name: The second bot's own settings name no skill folder outside its home
@@ -136,10 +157,11 @@
     src: /run/homelab/heartbeat
   register: _agent_verdict
   when: agent_host_reads_verdict | bool and not ansible_check_mode
-  failed_when: (_agent_verdict.content | b64decode | trim).split() | last is not match('^(ok|([a-z0-9]+-)?mcp-auth-.*)$')
+  failed_when: (_agent_verdict.content | b64decode | trim).split() | last is not match('^(ok|([a-z0-9]+-)?(mcp-auth-.*|data-sync-stale))$')
 
-# Signing in to an MCP server is the owner's, in a browser, after this run: the heartbeat stays red until then.
-- name: An MCP server still waits for the owner's sign-in
+# Signing in to an MCP server is the owner's, in a browser, after this run, and so is a conflict in a bot's data: the heartbeat stays
+# red until then.
+- name: The owner still has to sign in to an MCP server, or to end a conflict in a bot's data
   ansible.builtin.debug:
-    msg: "{{ (_agent_verdict.content | b64decode | trim).split() | last }}: sign Hermes in (docs/runbook.md)"
+    msg: "{{ (_agent_verdict.content | b64decode | trim).split() | last }}: docs/runbook.md says what to do"
   when: agent_host_reads_verdict | bool and not ansible_check_mode and (_agent_verdict.content | b64decode | trim).split() | last != 'ok'
