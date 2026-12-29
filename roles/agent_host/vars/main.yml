@@ -163,6 +163,9 @@ agent_host_managed_limits:
 agent_host_managed_allowed_channels:
   discord:
     allowed_channels: "{{ agent_host_discord_allowed_channels | map('string') | join(',') }}"
+agent_host_managed_environment_hint:
+  agent:
+    environment_hint: "{{ agent_host_environment_hint }}"
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
@@ -172,7 +175,8 @@ agent_host_managed: >-
      | combine(agent_host_managed_second if agent_host_second else {}, recursive=true)
      | combine(agent_host_managed_sandbox if agent_host_sandbox else {}, recursive=true)
      | combine(agent_host_managed_limits if agent_host_limits else {}, recursive=true)
-     | combine(agent_host_managed_allowed_channels if agent_host_discord_allowed_channels else {}, recursive=true) }}
+     | combine(agent_host_managed_allowed_channels if agent_host_discord_allowed_channels else {}, recursive=true)
+     | combine(agent_host_managed_environment_hint if agent_host_environment_hint | length > 0 else {}, recursive=true) }}
 # Honcho's plugin reads this file; mounted read-only over Hermes's home, where the agent could otherwise rewrite it.
 agent_host_memory_aliases: >-
   {%- set out = {} -%}
