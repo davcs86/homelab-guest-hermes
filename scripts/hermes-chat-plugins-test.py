@@ -252,6 +252,15 @@ class Settings(unittest.TestCase):
         self.assertNotIn("plugins", settings)
         self.assertEqual(settings["delegation"], {"max_concurrent_children": 1})
 
+    def test_only_a_switched_chat_is_shortened_by_another_model(self):
+        local = {"provider": "custom", "model": "example-model:9b", "base_url": "http://llm.example.internal:11434/v1", "fallback_chain": []}
+        only_local, switchable = managed()["auxiliary"], managed(agent_local_model_only=False)["auxiliary"]
+        self.assertEqual({str(v) for v in only_local.values()}, {str(only_local["vision"])})
+        self.assertEqual(only_local["vision"], {**local, "model": only_local["vision"]["model"], "base_url": only_local["vision"]["base_url"]})
+        # `auto` is the chat's own model; the empty names keep a model Hermes's own settings might name out of it.
+        self.assertEqual(switchable.pop("compression"), {"provider": "auto", "model": "", "base_url": "", "fallback_chain": []})
+        self.assertEqual(switchable, {k: v for k, v in only_local.items() if k != "compression"})
+
     def test_every_channel_but_the_ignored_ones(self):
         discord = managed()["discord"]
         self.assertEqual((discord["free_response_channels"], discord["ignored_channels"]), ("*", "100000000000000003"))

@@ -44,6 +44,8 @@ agent_host_discord_admins: "{{ agent_discord_admins | default([]) }}"
 agent_host_discord_user_commands: [new, stop]
 # agent_environment_hint (inventory): text Hermes adds to its instructions, for what is in the bot's sandbox and how to use it.
 agent_host_environment_hint: "{{ agent_environment_hint | default('') }}"
+# agent_model_aliases (inventory): {<short name>: {provider, model}}, for /model <short name>.
+agent_host_model_aliases: "{{ agent_model_aliases | default({}) }}"
 # agent_local_model_only (inventory): no turn runs on another model, and Hermes gets no OpenRouter key.
 agent_host_local_model_only: "{{ agent_local_model_only | default(false) }}"
 # agent_super_agent (inventory): the plugin super-agent governs the Discord chats. Its own 60 and 120 seconds would cut off
@@ -69,7 +71,8 @@ agent_host_browser_image: "homelab-browser:{{ browser_files_sha256[:12] }}"
 agent_host_browser_dir: "/etc/homelab/{{ agent_host_container }}-browser"
 # What it may do with a page. Hermes takes every tool of a server without a list, and this one also types, uploads and runs code.
 agent_host_browser_tools: [browser_navigate, browser_navigate_back, browser_snapshot, browser_find, browser_click, browser_wait_for, browser_tabs]
-# Every background task Hermes names; each is pinned to the local model so none falls back to a cloud provider.
+# Every background task Hermes names; each is pinned to the local model so none falls back to a cloud provider. One exception
+# (vars/main.yml): a chat a person switched is shortened by its own model, which has read it already.
 agent_host_auxiliary_tasks:
   - vision
   - compression

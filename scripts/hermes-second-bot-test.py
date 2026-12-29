@@ -290,6 +290,17 @@ class DirectMessagesAndHint(unittest.TestCase):
         self.assertEqual(with_hint, without)
         self.assertNotIn("environment_hint", without["agent"])
 
+    def test_a_short_model_name_is_added_as_written_and_changes_nothing_else(self):
+        names = {"big": {"provider": "openrouter", "model": "example/model-1"}}
+        with_names, without = self.settings(agent_model_aliases=names), self.settings()
+        self.assertEqual(with_names.pop("model_aliases"), names)
+        self.assertEqual(with_names, without)
+
+    def test_its_file_tools_write_where_its_commands_keep_their_files(self):
+        for extra, roots in (({}, "/opt/helperbot"), (SANDBOX, "/opt/helperbot:/work")):
+            env = files({**HOST, "agent_second_bot": {**MAP, **extra}}, True)["/etc/helperbot-managed/hermes.env"]
+            self.assertIn(f"HERMES_WRITE_SAFE_ROOT={roots}", env.splitlines())
+
 
 class Sandbox(unittest.TestCase):
     maxDiff = None
@@ -312,6 +323,7 @@ class Sandbox(unittest.TestCase):
                 "-  docker_image: nousresearch/hermes-sandbox:v0.23.6-desktop@sha256:9bcea80aae9d70848750032b6be2da19d17e18a740542e1919e8e07d41608fa2",
                 "+  docker_image: homelab-sandbox/helperbot:" + "0" * 40, "-  docker_network: false", "+  docker_network: true",
                 "-  docker_volumes: []", "+  docker_volumes:", "+  - /opt/helperbot-data/files:/work"],
+            "/etc/helperbot-managed/hermes.env": ["-HERMES_WRITE_SAFE_ROOT=/opt/helperbot", "+HERMES_WRITE_SAFE_ROOT=/opt/helperbot:/work"],
             "/etc/homelab/probe.d/helperbot.json": [
                 '+    "data_sync": {', '+        "minutes": 60,', '+        "stamp": "/opt/helperbot-data/git/synced"', "+    },",
                 '+    "nft_tables": [', '+        "agent-helperbot"', "+    ],"],
