@@ -13,26 +13,20 @@ How Hermes is set up, its memory, tool servers, evals and what a red probe means
 
 ## Deploying
 
-The instance's repository calls `homelab-proxmox`'s `home-play.yml` and names one commit of this one:
+The instance names one commit of this repository in its `inventory/hosts.yml`, on the Hermes host:
 
 ```yaml
-jobs:
-  hermes:
-    permissions:
-      contents: read
-    uses: <owner>/homelab-proxmox/.github/workflows/home-play.yml@<full commit SHA>
-    with:
-      platform_repository: <owner>/homelab-platform
-      platform_ref: <full commit SHA>
-      environment: proxmox-<site>
-      site: <site>
-      mode: ${{ inputs.mode }}     # check, then converge
-      host: hermes                 # its secrets: secrets/nodes/<site>/guests/hermes.sops.yaml
-      playbook: hermes
-      code_repository: <owner>/homelab-guest-hermes
-      code_ref: <full commit SHA>
-    secrets: inherit
+agents:
+  hosts:
+    hermes:
+      guest_code:
+        repository: <owner>/homelab-guest-hermes
+        ref: <full commit SHA>
+        playbook: hermes
 ```
 
-A change is a pull request here, then one that moves `code_ref` in the instance. Nothing here can deploy:
+Its workflow that calls `homelab-proxmox`'s `home-guest.yml` (v0.21.0 or later) then runs, for the guest `hermes`, the VM's plays and
+after them the one here: `check`, then `converge`. The secrets are in `secrets/nodes/<site>/guests/hermes.sops.yaml`.
+
+A change is a pull request here, then one that moves `ref` in the instance. Nothing here can deploy:
 `scripts/repository-test.py` fails on a workflow with a secret or an environment, and on a settings or secrets file.
