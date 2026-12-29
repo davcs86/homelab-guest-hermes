@@ -11,8 +11,8 @@
       - agent_host_discord_free_response_channels | map('string') | reject('match', '^([0-9]{15,22}|[*])$') | list | length == 0
       - agent_host_discord_ignored_channels | map('string') | reject('match', '^[0-9]{15,22}$') | list | length == 0
       - agent_host_discord_admins | map('string') | difference(agent_discord_allowed_users | map('string') | list) | length == 0
-      - edge_secrets.hermes_discord_bot_token | default('') | length > 0
-      - agent_host_local_model_only | bool or edge_secrets.hermes_openrouter_api_key | default('') | length > 0
+      - edge_secrets[agent_host_container ~ '_discord_bot_token'] | default('') | length > 0
+      - agent_host_local_model_only | bool or edge_secrets[agent_host_container ~ '_openrouter_api_key'] | default('') | length > 0
       - agent_mcp_servers | default([]) | rejectattr('name', 'match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
       - agent_mcp_servers | default([]) | rejectattr('url', 'match', '^https://') | list | length == 0
       - agent_host_tool_servers | rejectattr('name', 'match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
@@ -26,7 +26,8 @@
       (a model it serves), agent_discord_allowed_users and agent_discord_home_channel (Discord IDs), agent_mcp_servers with
       plain names and https URLs, agent_tool_servers each with a name, a GitHub repo, a 40-character commit, a port and
       tools_include, agent_discord_admins among agent_discord_allowed_users; and in the guest's secrets file:
-      hermes_discord_bot_token and, without agent_local_model_only, hermes_openrouter_api_key (docs/runbook.md)
+      {{ agent_host_container }}_discord_bot_token and, without agent_local_model_only,
+      {{ agent_host_container }}_openrouter_api_key (docs/runbook.md)
     quiet: true
   no_log: true
 
@@ -74,7 +75,7 @@
 # On a first run handlers run before the unit exists: the restart waits for it.
 - name: Whether the unit exists yet
   ansible.builtin.stat:
-    path: /etc/systemd/system/hermes.service
+    path: "/etc/systemd/system/{{ agent_host_container }}.service"
   register: _agent_unit
 
 - name: Folder of the files Hermes may read and never write
@@ -153,8 +154,9 @@
 
 - name: What the VM's probe checks of Hermes
   ansible.builtin.copy:
-    content: "{{ _agent_probe | combine(_agent_probe_memory if agent_host_memory == 'honcho' else {}) | to_nice_json }}\n"
-    dest: /etc/homelab/probe.d/hermes.json
+    content: "{{ _agent_probe | combine(_agent_probe_memory if agent_host_memory == 'honcho' else {})
+      | combine({'name': agent_host_container} if agent_host_second else {}) | to_nice_json }}\n"
+    dest: "/etc/homelab/probe.d/{{ agent_host_container }}.json"
     owner: root
     group: root
     mode: "0644"
@@ -181,6 +183,16 @@
     owner: "{{ agent_host_uid }}"
     group: "{{ agent_host_uid }}"
     mode: "0750"
+
+# The image's start script takes care of the home only; Discord's lock file goes here.
+- name: The image's user folder, for a bot whose home is not /opt/data
+  ansible.builtin.file:
+    path: "{{ agent_host_user_dir }}"
+    state: directory
+    owner: "{{ agent_host_uid }}"
+    group: "{{ agent_host_uid }}"
+    mode: "0750"
+  when: agent_host_second
 
 # Hermes then seeds only its own essential skill; every other skill arrives by a change to the repository.
 - name: No bundled skills
@@ -227,17 +239,22 @@
 - name: The unit that starts it
   ansible.builtin.template:
     src: hermes.service.j2
-    dest: /etc/systemd/system/hermes.service
+    dest: "/etc/systemd/system/{{ agent_host_container }}.service"
     mode: "0644"
   register: _agent_unit_written
   notify: Restart Hermes
+
+# What follows needs the running bot and files it writes itself.
+- name: A check of a bot the VM does not have yet ends here
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode and not _agent_unit.stat.exists
 
 - name: Restart a changed Hermes now
   ansible.builtin.meta: flush_handlers
 
 - name: Hermes starts at boot and runs
   ansible.builtin.systemd_service:
-    name: hermes.service
+    name: "{{ agent_host_container }}.service"
     enabled: true
     state: started
     daemon_reload: true
@@ -254,7 +271,7 @@
 
 - name: Behaviour checks of the memory rules, run by hand
   ansible.builtin.include_tasks: evals.yml
-  when: agent_host_memory == 'honcho'
+  when: agent_host_evals | bool
 
 - name: Verify
   ansible.builtin.import_tasks: verify.yml

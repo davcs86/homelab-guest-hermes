@@ -116,12 +116,19 @@ agent_host_managed_local_model_only:
       local-model-only:
         settings:
           local_model: "{{ agent_model }}"    # Hermes refuses a plugin's setting named model
+# The label Hermes 0.23.6 gives its sandbox containers (terminal_backends/docker.py, _container_identity); verify.yml asks it.
+agent_host_sandbox_label: >-
+  {{ 'hermes-profile=' ~ (agent_host_container ~ '-' ~ (agent_host_container | hash('sha256'))[:12] if agent_host_second else 'default') }}
+agent_host_managed_second:
+  terminal:
+    docker_shared_container_key: "{{ agent_host_container }}"
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
      | combine(agent_host_managed_toolsets if agent_host_extra_toolsets | length > 0 else {})
      | combine(agent_host_managed_super_agent if agent_host_super_agent | bool else {}, recursive=true)
-     | combine(agent_host_managed_local_model_only if agent_host_local_model_only | bool else {}, recursive=true) }}
+     | combine(agent_host_managed_local_model_only if agent_host_local_model_only | bool else {}, recursive=true)
+     | combine(agent_host_managed_second if agent_host_second else {}, recursive=true) }}
 # Honcho's plugin reads this file; mounted read-only over Hermes's home, where the agent could otherwise rewrite it.
 agent_host_memory_aliases: >-
   {%- set out = {} -%}

@@ -49,6 +49,37 @@ value that is no whole number fails the deploy before it changes the role's file
       agent_container_memory_mib: {tool-weather: 128}
 ```
 
+### A second bot on the same VM
+
+`agent_second_bot` in the inventory gives the VM a second Hermes, with its own container, home, settings, Discord application and Honcho
+workspace. The play runs the role a second time for it. The map holds a `name` (lower-case letters and digits, 20 at most, ending in
+`bot`) and settings under the names above. One it leaves out has the role's default, never the first bot's value.
+
+```yaml
+      contained_guest_probe_fragments: [hermes, helperbot]
+      agent_second_bot:
+        name: helperbot
+        agent_model: "example-model:9b"
+        agent_discord_allowed_users: ["100000000000000001"]
+        agent_discord_home_channel: "100000000000000004"
+        agent_memory_people:
+          - {name: alex, discord: "100000000000000001"}
+```
+
+- Both use `agent_llm_host` and `agent_memory_host`. Memory is always Honcho, in the workspace `helperbot`; tool servers are the first bot's only.
+- **Before the first deploy:** the probe of a `homelab-proxmox` release that checks each bot by itself; the workspace on the memory guest and
+  its key (`homelab-proxmox` `docs/runbooks/memory-host.md`); in the guest's secrets `helperbot_discord_bot_token`,
+  `helperbot_honcho_api_key` and, without `agent_local_model_only`, `helperbot_openrouter_api_key`. The Discord token must not be the first bot's.
+- **On the VM** its name stands where this page says `hermes`: `helperbot.service`, `/etc/helperbot-managed`, `/opt/helperbot-compose`,
+  `/var/lib/homelab/helperbot-config`. Its home is `/opt/helperbot` (here `/opt/data`), and `/opt/helperbot-user` is only the image's `HOME`.
+- **A check before it exists** compares its files and unit and ends there.
+- **The first deploy stops at "Whether Hermes's own settings file lists enabled plugins":** Honcho's install broke the bot's settings file, and
+  the next deploy skips that install. Delete `/opt/helperbot/plugins/honcho` and deploy again.
+- **Its own settings must not set `skills.external_dirs` or `skills.trusted_project_dirs`:** the VM's Docker daemon would look for a folder
+  under `/opt/data` in the first bot's home. The deploy fails when one is set.
+- **Removing it,** in this order: `systemctl disable --now helperbot`; take the map and its name in `contained_guest_probe_fragments` out of the
+  inventory and deploy; then delete its unit, `/etc/homelab/probe.d/helperbot.json`, the folders above and its secrets.
+
 ### Signing an MCP server in (once per server, by a person)
 
 The first run leaves the probe at `mcp-auth-<name>` until someone signs in as the account the agent should act as. The redirect goes
@@ -114,7 +145,8 @@ replaced by the newest copy that parses. Each replacement is one line in `journa
 ## What a red `guest-hermes` monitor means
 
 The VM's probe runs these checks every two minutes from `/etc/homelab/probe.d/hermes.json`, which each deploy writes. The causes
-about the VM itself are in `homelab-proxmox` `docs/runbooks/llm-and-agent.md`.
+about the VM itself are in `homelab-proxmox` `docs/runbooks/llm-and-agent.md`. A second bot's causes start with its name:
+`helperbot-hermes`.
 
 | Cause | Meaning | First look |
 |---|---|---|
