@@ -80,10 +80,14 @@ print("REACH" + json.dumps({"dns": resolves(), **{name: answers(*to) for name, t
 
 
 def sh(*argv, ok=True, **kw):
+    began = time.time()
     try:
         r = subprocess.run([str(a) for a in argv], capture_output=True, text=True, check=False, timeout=240, **kw)
     except subprocess.TimeoutExpired as e:
         raise AssertionError(f"{shlex.join(map(str, argv))[:300]}: no end in 240 s\n{e.stdout}\n{e.stderr}") from None
+    finally:
+        if time.time() - began > 2:
+            print(f"  {time.time() - began:.0f} s: {shlex.join(map(str, argv))[:120]}", file=sys.stderr)
     if ok and r.returncode:
         raise AssertionError(f"{shlex.join(map(str, argv))[:300]}: exit {r.returncode}\n{r.stdout[-1500:]}\n{r.stderr[-3000:]}")
     return r
@@ -98,7 +102,8 @@ def wait(what, until, seconds=60):
 
 
 def running():
-    return BOT in sh("docker", "ps", "--format", "{{.Names}}", ok=False).stdout.split()
+    """`docker ps` also lists one that Docker keeps restarting."""
+    return sh("docker", "inspect", "-f", "{{.State.Status}}", BOT, ok=False).stdout.strip() == "running"
 
 
 def install_docker():
@@ -177,7 +182,7 @@ class Live(unittest.TestCase):
         # Its own command would look for Discord; what starts it, and with which policy, stays the role's.
         compose = yaml.safe_load(COMPOSE.read_text())
         cls.wanted = json.loads(json.dumps(compose))
-        compose["services"][BOT]["entrypoint"] = ["sleep", "infinity"]
+        compose["services"][BOT] |= {"entrypoint": ["sleep", "infinity"], "command": []}
         COMPOSE.write_text(yaml.safe_dump(compose))
 
     @classmethod
@@ -296,6 +301,7 @@ print("ANSWER" + json.dumps(answer))
            "-m", "http.server", "8000")
         self.addCleanup(sh, "docker", "rm", "-f", "neighbour", ok=False)
         neighbour = json.loads(sh("docker", "inspect", "neighbour").stdout)[0]["NetworkSettings"]["Networks"][f"{BOT}-sandbox"]["IPAddress"]
+        wait("the neighbour answers", lambda: sh("curl", "-sfm2", f"http://{neighbour}:8000/", ok=False).returncode == 0)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("1.1.1.1", 53))
             own = s.getsockname()[0]
@@ -307,7 +313,9 @@ print("ANSWER" + json.dumps(answer))
         def reach():
             answer, out = self.in_sandbox(command)
             self.assertIn("REACH", answer["output"], out)
-            return json.loads(answer["output"].split("REACH")[1].splitlines()[0])
+            seen = json.loads(answer["output"].split("REACH")[1].splitlines()[0])
+            print("a command reaches:", seen, file=sys.stderr)
+            return seen
         everything = {"dns": True, **dict.fromkeys(targets, True)}
         sh("nft", "delete", "table", "inet", TABLE)
         self.assertEqual(reach(), everything, "without the rule: otherwise the next look proves nothing")
@@ -346,7 +354,7 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
         self.assertEqual(sh("git", "-C", REPOS / "example/tool-data.git", "show", "main:theirs/a.md").stdout, "a\n")
 
     def test_5_a_key_that_may_only_read_fails_the_sync(self):
-        self.allow(f"git-upload-pack {REPOS}/example/tool-data.git")
+        self.allow('case $SSH_ORIGINAL_COMMAND in git-upload-pack*) git-shell -c "$SSH_ORIGINAL_COMMAND" ;; *) echo read only >&2; exit 1 ;; esac')
         self.addCleanup(self.allow, "git-shell -c \"$SSH_ORIGINAL_COMMAND\"")
         self.assertNotEqual(sh("systemctl", "start", f"{BOT}-data.service", ok=False).returncode, 0)
 
@@ -424,15 +432,27 @@ print("SEEN", registry.dispatch("mcp__web_pages__browser_snapshot", {}))
         self.verify("The network of the bot's commands reaches the internet and neither the model nor the memory")
 
     def crash(self):
-        """Docker, containerd and the bot's processes die at once, as in a crash of the VM; Docker then starts again."""
+        """As if the VM lost its power: no process of Docker's or the bot's is left, /run is empty, and the disk still says `running`."""
         pid = int(sh("docker", "inspect", "-f", "{{.State.Pid}}", BOT).stdout)
+        self.assertGreater(pid, 1, "0 would be this test's own group, and with it CI's runner")
+        for unit in ("docker", "containerd"):
+            drop = Path(f"/run/systemd/system/{unit}.service.d/crash.conf")
+            drop.parent.mkdir(parents=True, exist_ok=True)
+            drop.write_text("[Service]\nRestart=no\n")
+        sh("systemctl", "daemon-reload")
         sh("systemctl", "kill", "-s", "KILL", "docker.service", "containerd.service")
         os.kill(pid, signal.SIGKILL)
-        time.sleep(3)
+        time.sleep(2)
+        for point in reversed([line.split()[1] for line in Path("/proc/mounts").read_text().splitlines()]):
+            if point.startswith(("/run/docker/", "/run/containerd/", "/var/lib/docker/", "/var/lib/containerd/")):
+                sh("umount", "-l", point)
+        for state in ("/run/docker", "/run/containerd"):
+            shutil.rmtree(state, ignore_errors=True)
         sh("systemctl", "reset-failed")
         sh("systemctl", "start", "docker.service")
         wait("Docker answers", lambda: sh("docker", "info", ok=False).returncode == 0)
         time.sleep(10)
+        print("after the crash:", sh("docker", "inspect", "-f", "{{json .State}}", BOT).stdout, file=sys.stderr)
 
     def test_a_crash_and_docker_does_not_start_it_by_itself(self):
         role = COMPOSE.read_text()
