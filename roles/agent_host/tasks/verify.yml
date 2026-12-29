@@ -104,7 +104,7 @@
 - name: The network of the bot's commands reaches the internet and neither the model nor the memory
   ansible.builtin.command:
     argv: [docker, run, --rm, -i, "--network={{ agent_host_container }}-sandbox", "--dns={{ agent_host_lan_resolver }}",
-           --entrypoint, /opt/hermes/.venv/bin/python, "{{ agent_host_image }}", "-", "{{ _agent_llm_ip }}:{{ agent_host_llm_port }}",
+           --entrypoint, /opt/hermes/.venv/bin/python, "{{ agent_host_image }}", "-", "{{ _agent_llm.stdout | trim }}:{{ agent_host_llm_port }}",
            "{{ _agent_memory_ip }}:{{ agent_host_memory_port }}"]
     stdin: |
       import socket, sys

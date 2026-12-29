@@ -40,7 +40,7 @@ HOST = {**load("examples/instance/inventory/hosts.yml")["all"]["children"]["agen
         "contained_guest_probe_fragments": ["hermes", "helperbot"]}
 WITH_SECOND = {**HOST, "agent_second_bot": MAP}
 # What the play finds on the VM.
-FOUND = {"_agent_llm_ip": "100.64.0.9", "_agent_memory_ip": "100.64.0.12", "_agent_llm": {"stdout": "100.64.0.9"},
+FOUND = {"_agent_memory_ip": "100.64.0.12", "_agent_llm": {"stdout": "100.64.0.9"},
          "_agent_managed": {"stat": {"checksum": "abc"}}, "inventory_hostname": "hermes", "edge_secrets": KEYS}
 
 
@@ -128,6 +128,24 @@ class Settings(unittest.TestCase):
                 f.write(text)
                 f.flush()
                 self.assertEqual(subprocess.run([*argv[:-1], f.name], check=False).returncode, code)
+
+
+class Names(unittest.TestCase):
+    def test_what_a_task_reads_is_its_own_or_kept_by_an_earlier_step(self):
+        """A task's vars are gone after it: a later one that reads them fails only on the VM."""
+        def flat(tasks):
+            for t in tasks:
+                blocks = [t[k] for k in ("block", "rescue", "always") if k in t]
+                yield from [{k: v for k, v in t.items() if k not in ("block", "rescue", "always")}] if blocks else [t]
+                for b in blocks:
+                    yield from ({**i, "vars": {**t.get("vars", {}), **i.get("vars", {})}} for i in flat(b))
+        everything = [(f.name, t) for d in ("tasks", "handlers") for f in sorted((ROLE / d).glob("*.yml"))
+                      for t in flat(load(f"roles/agent_host/{d}/{f.name}") or [])]
+        kept = {t["register"] for _, t in everything if "register" in t}
+        kept |= {k for _, t in everything for k in t.get("ansible.builtin.set_fact", {})}
+        for file, t in everything:
+            read = set(re.findall(r"\b_agent_\w+", str({k: v for k, v in t.items() if k not in ("name", "register")})))
+            self.assertEqual(read - kept - set(t.get("vars", {})), set(), f"{file}: {t.get('name')}")
 
 
 class Files(unittest.TestCase):

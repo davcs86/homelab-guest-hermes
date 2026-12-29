@@ -146,7 +146,7 @@ class Live(unittest.TestCase):
         sandbox = {**second_bot.SANDBOX["agent_sandbox"], "commit": commit}
         cls.host = {**second_bot.HOST, "agent_second_bot": {
             **second_bot.MAP, **second_bot.BROWSER, "agent_sandbox": sandbox, "agent_lan_resolver": RESOLVER}}
-        cls.engine = second_bot.templar(cls.host, True, _agent_llm_ip=LLM, _agent_memory_ip=RESOLVER, agent_host_memory_port=8080)
+        cls.engine = second_bot.templar(cls.host, True, _agent_llm={"stdout": LLM}, _agent_memory_ip=RESOLVER, agent_host_memory_port=8080)
         cls.write_files()
         cls.browser()
         cls.start_ssh()
