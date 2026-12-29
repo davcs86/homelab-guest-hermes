@@ -56,4 +56,5 @@ jobs:
       - name: Lint and the playbook's syntax
         run: hermes/scripts/lint.sh
       - name: A second bot's sandbox on a real Docker (the VM's release and settings)
-        run: sudo env "PATH=$PATH" SANDBOX_LIVE=1 python3 hermes/scripts/sandbox-live.py
+        timeout-minutes: 12
+        run: sudo env "PATH=$PATH" SANDBOX_LIVE=1 python3 -u hermes/scripts/sandbox-live.py

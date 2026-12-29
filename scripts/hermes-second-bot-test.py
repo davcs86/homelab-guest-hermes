@@ -319,9 +319,12 @@ class Sandbox(unittest.TestCase):
             images = templar(host, True).template(look["loop"])
             self.assertEqual((len(images), images[0].split(":")[0]), (wanted, "nousresearch/hermes-agent"))
 
-    def test_the_rule_is_loaded_before_the_bot_restarts(self):
-        names = [h["name"] for h in load("roles/agent_host/handlers/main.yml")]
-        self.assertLess(names.index("Load the bot's network rule"), names.index("Restart Hermes"))
+    def test_a_changed_rule_is_loaded_before_anything_after_it_can_fail(self):
+        names = [t["name"] for t in tasks("sandbox")]
+        load_it = tasks("sandbox")[names.index("The rule holds from now on and from every boot")]["ansible.builtin.systemd_service"]
+        for changed, state in ((True, "reloaded"), (False, "started")):
+            self.assertEqual(templar(self.host, True, _agent_net_rule={"changed": changed}).template(load_it["state"]), state)
+        self.assertLess(names.index("The rule holds from now on and from every boot"), names.index("The image and the data, from GitHub"))
         main = [t["name"] for t in tasks("main")]
         # GitHub may refuse a key: the probe's file must be there by then, or the VM's whole verdict is probe-config.
         self.assertLess(main.index("What the VM's probe checks of Hermes"), main.index("The bot's own sandbox"))
