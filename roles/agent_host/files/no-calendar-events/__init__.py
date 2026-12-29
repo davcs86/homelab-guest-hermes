@@ -15,8 +15,10 @@ MESSAGE = ("Creating calendar events is blocked here, for everyone and with ever
 
 def refuse(tool_name="", **_):
     name = tool_name.lower()
+    # Hermes also finds a calendar tool under another app's name, or split at another "_": those are refused too.
+    calendar = name.startswith("connectors__") and "googlecalendar" in name
     tool = name.removeprefix(CONNECTOR).removeprefix("googlecalendar_").upper()
-    if name == "mobile_calendar_create" or (name.startswith(CONNECTOR) and tool not in ALLOWED):
+    if name == "mobile_calendar_create" or (calendar and tool not in ALLOWED):
         return {"action": "block", "message": MESSAGE}
     return None
 

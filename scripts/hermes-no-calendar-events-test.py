@@ -28,6 +28,12 @@ class Block(unittest.TestCase):
                 self.assertTrue(blocked(name), name)
         self.assertTrue(blocked("mobile_calendar_create"))
 
+    def test_a_calendar_tool_under_another_name_is_refused(self):
+        """Hermes joins app and tool with "_", and tries the tool's name alone when that is unknown."""
+        for name in ("gmail__GOOGLECALENDAR_CREATE_EVENT", "example__googlecalendar_create_event", "googlecalendar_create__EVENT",
+                     "googlecalendar_quick__ADD", "gmail__ GOOGLECALENDAR_CREATE_EVENT", "gmail__GOOGLECALENDAR_EVENTS_LIST"):
+            self.assertTrue(blocked("connectors__" + name), name)
+
     def test_an_unknown_calendar_tool_is_refused(self):
         self.assertTrue(blocked(GOOGLE + "SOMETHING_NEW"))
 

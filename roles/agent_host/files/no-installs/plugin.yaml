@@ -1,0 +1,6 @@
+---
+name: no-installs
+version: 1.0.0
+description: "Refuses every tool call that adds or switches on a tool server, a plugin or a skill from a chat."
+provides_hooks:
+  - pre_tool_call

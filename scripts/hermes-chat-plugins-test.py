@@ -2,6 +2,7 @@
 """The plugins the inventory turns on. local-model-only: no turn on another model, and no cloud key in the container.
 bot-limits: no direct message to a bot with a list of channels, and no address in the browser but a web page's.
 sends-nothing: in connected apps it reads, writes drafts and creates events without guests, and nothing else.
+no-installs: a chat adds no tool server, plugin or skill, and still connects a person's apps.
 super-agent: the archive is the pin's, it governs Discord, and it leaves every call the calendar block refuses refused.
 
 The archive comes from SUPER_AGENT_ARCHIVE when set, else from GitHub at the pinned commit."""
@@ -125,6 +126,43 @@ class LocalModelOnly(unittest.TestCase):
         self.assertIn("OPENROUTER_API_KEY=cloud-key", environment(agent_local_model_only=False).splitlines())
 
 
+class NoInstalls(unittest.TestCase):
+    """On every bot: Hermes asks nobody before an install where it cannot draw its approval card, as in Discord."""
+
+    def setUp(self):
+        ctx = Context({})
+        plugin(ROLE / "files/no-installs", "no_installs").register(ctx)
+        self.hook = ctx.hooks["pre_tool_call"]
+
+    def blocked(self, name, **args):
+        answer = self.hook(tool_name=name, args=args, session_id="s")
+        self.assertTrue(answer is None or (answer["action"] == "block" and answer["message"]))    # without a message Hermes ignores it
+        return answer is not None
+
+    def test_what_adds_or_switches_on_a_tool_is_refused(self):
+        server = [{"name": "example", "mcp": True}]
+        for action in ("install", "enable", "authorize", " Install ", "ENABLE", "something_new"):
+            self.assertTrue(self.blocked("manage_connections", action=action, connectors=server), action)
+        for args in ({"action": "install", "items": [{"kind": "plugin", "id": "example"}]}, {"action": "search", "query": "example"}, {}):
+            self.assertTrue(self.blocked("manage_catalog", **args), args)
+        for args in (None, "install", ["install"]):
+            self.assertEqual(self.hook(tool_name="manage_connections", args=args)["action"], "block", args)
+
+    def test_a_person_still_connects_an_app(self):
+        for args in ({}, {"action": None}, {"action": "status"}, {"action": "display"}, {"action": "connect", "connectors": ["gmail"]},
+                     {"action": "reconnect", "connectors": ["gmail"], "force": True}, {"action": "rename"}):
+            self.assertFalse(self.blocked("manage_connections", **args), args)
+
+    def test_other_tools_are_left_alone(self):
+        for name in ("terminal", "skill_manage", "tool_call", "connectors__gmail__FETCH_EMAILS", "mcp__example__search"):
+            self.assertFalse(self.blocked(name, action="install"), name)
+
+    def test_every_bot_has_it(self):
+        loop = next(t for t in load("roles/agent_host/tasks/chat_plugins.yml") if t["name"].startswith("Hermes's list of enabled plugins"))["loop"]
+        for inventory in ({}, {"agent_sends_nothing": True}, {"agent_local_model_only": True}):
+            self.assertIn(("no-installs", "True"), [(i["name"], str(i["wanted"])) for i in templar(**inventory).template(loop)], inventory)
+
+
 class SendsNothing(unittest.TestCase):
     def setUp(self):
         ctx = Context({})
@@ -173,6 +211,10 @@ class SendsNothing(unittest.TestCase):
             self.assertEqual((wanted["sends-nothing"], wanted["no-calendar-events"]), (new, not new), inventory)
             self.assertIs(templar(**inventory).evaluate_conditional(lone["when"]), not new)
         self.assertLess([i["name"] for i in loop].index("sends-nothing"), [i["name"] for i in loop].index("no-calendar-events"))
+
+    def test_a_name_split_elsewhere_is_refused(self):
+        for name in ("googlecalendar_create__EVENT", "gmail_send__EMAIL", "example__GMAIL_SEND_EMAIL"):
+            self.assertTrue(self.blocked("connectors__" + name, {"summary": "Call"}), name)
 
     def test_one_app_does_not_open_another(self):
         """Hermes asks the gateway for `<APP>_<TOOL>` first, then for `<TOOL>` as it stands."""

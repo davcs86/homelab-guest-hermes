@@ -18,6 +18,7 @@ agent cannot change them. What the role fixes:
 | Discord | `allow_from` the listed user IDs, mention required, strangers ignored | only the accounts the inventory lists are answered |
 | API server, web app | off; no published port | nothing listens |
 | MCP servers | each with OAuth and a fixed tool list (`tools.include`) | a server that grows a tool does not hand it to the agent |
+| installs from a chat | the plugin `files/no-installs` refuses Hermes's own tools that add or switch on an MCP server, a plugin or a skill | Discord shows no approval card, so Hermes would install at once. Connecting a person's app account still works |
 
 Settings are in the instance's `inventory/hosts.yml` (group `agents`), secrets in its
 `secrets/nodes/<site>/guests/<host>.sops.yaml` (the owner edits it with `sops`):
