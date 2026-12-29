@@ -1,0 +1,9 @@
+{
+  "name": "web-pages",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The browser of a bot: Patchright's own MCP server, at one version.",
+  "dependencies": {
+    "patchright": "1.66.1"
+  }
+}

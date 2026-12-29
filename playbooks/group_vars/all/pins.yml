@@ -14,3 +14,6 @@ super_agent_plugin_ref: "8745abce903a75a75a40ea6a15522eeeb80d378f"
 super_agent_plugin_sha256: "9ee8903cbb9796cd0afd9764b781c1026b4b152ac12d52abceab86560b7c20d3"
 # GitHub's Ed25519 host key, the same on ssh.github.com:443: the fingerprint it publishes (api.github.com/meta, read 2026-12-29).
 github_ssh_host_key_sha256: "+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
+# The browser's image is built from files/browser, which pins its base by digest, Patchright by a lock file with hashes and Playwright's
+# seccomp profile (microsoft/playwright v1.66.1, utils/docker). This is the hash of those files (scripts/repository-test.py).
+browser_files_sha256: "141a290d20f5957fee7b9a386847e48962a5b4a6f14dd20ca70e6f88e221ee6c"

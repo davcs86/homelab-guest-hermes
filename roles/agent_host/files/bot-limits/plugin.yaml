@@ -1,0 +1,7 @@
+---
+name: bot-limits
+version: 1.0.0
+description: "Answers no direct message, and lets the browser open http and https addresses only."
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_tool_call

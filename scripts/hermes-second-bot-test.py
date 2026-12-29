@@ -197,6 +197,56 @@ class Files(unittest.TestCase):
         self.assertEqual(found, ["compose.yaml.j2: - {{ agent_host_user_dir }}:/opt/data"])
 
 
+BROWSER = {"agent_browser": {"memory_mib": 1024}, "agent_discord_allowed_channels": [MAP["agent_discord_home_channel"], "100000000000000005"]}
+
+
+class Browser(unittest.TestCase):
+    maxDiff = None
+    host = {**HOST, "agent_second_bot": {**MAP, **SANDBOX, **BROWSER}}
+
+    def test_what_it_adds_to_the_bots_files(self):
+        plain, own = files({**HOST, "agent_second_bot": {**MAP, **SANDBOX}}, True), files(self.host, True)
+        self.assertEqual(files(self.host), files(WITH_SECOND))
+        self.assertEqual(set(own), set(plain))
+        changed = {p: changes(plain[p], own[p]) for p in plain if plain[p] != own[p]}
+        compose, settings = yaml.safe_load(own["/opt/helperbot-compose/compose.yaml"]), yaml.safe_load(own["/etc/helperbot-managed/config.yaml"])
+        for p in ("/opt/helperbot-compose/compose.yaml", "/etc/helperbot-managed/config.yaml", "/etc/homelab/probe.d/helperbot.json"):
+            changed.pop(p, None)
+        self.assertEqual(changed, {
+            "/etc/homelab/helperbot-net.nft": ['-    elements = { "br-843bd265s" }', '+    elements = { "br-843bd265s", "br-843bd265w" }'],
+            "/etc/systemd/system/helperbot.service": [
+                "+ExecStartPre=/usr/local/sbin/agent-network helperbot-web br-843bd265w",
+                "+ExecStartPre=/usr/local/sbin/agent-network helperbot-browser br-843bd265b --internal "
+                "--opt com.docker.network.bridge.gateway_mode_ipv4=isolated"]})
+        self.assertEqual((settings["discord"]["allowed_channels"], settings["plugins"]["entries"]["bot-limits"]),
+                         (",".join(BROWSER["agent_discord_allowed_channels"]), {"settings": {"direct_messages": False}}))
+        self.assertEqual(settings["mcp_servers"], {"web-pages": {"url": "http://helperbot-browser:8931/mcp", "tools": {"include": [
+            "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_find", "browser_click", "browser_wait_for", "browser_tabs"]}}})
+        bot, browser = compose["services"]["helperbot"], compose["services"]["helperbot-browser"]
+        self.assertEqual((bot["networks"], sorted(compose["networks"])), (["default", "browser"], ["browser", "web"]))
+        self.assertEqual({k: v for k, v in browser.items() if k not in ("command", "image")}, {
+            "container_name": "helperbot-browser", "restart": "no", "init": True, "read_only": True, "tmpfs": ["/tmp:mode=1777"],
+            "environment": {"HOME": "/tmp"}, "cap_drop": ["ALL"], "pids_limit": 512, "mem_limit": "1024m", "memswap_limit": "1024m",
+            "security_opt": ["no-new-privileges:true", "seccomp=/etc/homelab/helperbot-browser/seccomp.json"], "dns": ["192.0.2.1"],
+            "networks": ["browser", "web"]})
+        self.assertIn("--sandbox", browser["command"])
+
+    def test_what_is_refused(self):
+        home, browser = "The home channel is one the bot answers in", "A browser is for a bot with a sandbox of its own, whose network rule covers both"
+
+        def refused(name, *drop, **change):
+            there = {k: v for k, v in {**MAP, **SANDBOX, **BROWSER, **change}.items() if k not in drop}
+            engine, check = templar({**HOST, "agent_second_bot": there}, True), task(name, "main")
+            self.assertEqual(held(check["when"], engine), [True])
+            that = check["ansible.builtin.assert"]["that"]
+            return not all(held(that if isinstance(that, list) else [that], engine))
+        self.assertFalse(refused(home) or refused(browser))
+        self.assertTrue(refused(home, agent_discord_allowed_channels=["100000000000000005"]))
+        self.assertTrue(refused(browser, "agent_sandbox"))
+        for value in ({"memory_mib": 0}, {"memory_mib": "1g"}, {"memory_mib": 1024, "tools": ["browser_type"]}, {"tools": []}):
+            self.assertTrue(refused(browser, agent_browser=value), value)
+
+
 class Sandbox(unittest.TestCase):
     maxDiff = None
     host = {**HOST, "agent_second_bot": {**MAP, **SANDBOX}}
@@ -204,7 +254,7 @@ class Sandbox(unittest.TestCase):
     def test_without_it_nothing_of_it_is_there(self):
         for host, second in ((HOST, False), (WITH_SECOND, False), (WITH_SECOND, True), (self.host, False)):
             text = "\n".join(f"{p}\n{t}" for p, t in files(host, second).items())
-            for word in ("-net", "-data", "sandboxes.slice", "docker_network: true", 'restart: "no"', "nft_tables"):
+            for word in ("-net", "-data", "-browser", "bot-limits", "allowed_channels", "sandboxes.slice", "docker_network: true", 'restart: "no"', "nft_tables"):
                 self.assertNotIn(word, text)
             self.assertIn("docker_volumes: []", text)
         self.assertEqual(files(self.host), files(WITH_SECOND))
@@ -355,7 +405,7 @@ class Deploy(unittest.TestCase):
         names = [t["name"] for t in main]
         unit, end = names.index("The unit that starts it"), names.index("A check of a bot the VM does not have yet ends here")
         early = [t["ansible.builtin.include_tasks"] for t in main[:end] if "ansible.builtin.include_tasks" in t]
-        self.assertEqual(early, ["memory.yml", "tools.yml", "sandbox.yml"])
+        self.assertEqual(early, ["memory.yml", "tools.yml", "sandbox.yml", "browser.yml"])
         flushes = [f for f in early if any(t.get("ansible.builtin.meta") == "flush_handlers" for t in tasks(f[:-4]))]
         self.assertEqual(flushes, ["tools.yml"])
         self.assertEqual(held(main[names.index("Hermes's tool servers")]["when"], templar(WITH_SECOND, True)), [False])

@@ -29,6 +29,7 @@ Who may use it, where, and with what (all optional):
 | Inventory setting | Effect |
 |---|---|
 | `agent_discord_free_response_channels: ["*"]` | It answers every message of the mapped people in every channel it can see, without a mention: the deploy fails unless everybody in `agent_discord_allowed_users` is in `agent_memory_people`. A thread counts as its channel; `agent_discord_thread_require_mention: true` still asks for a mention there |
+| `agent_discord_allowed_channels` | The only channels it answers in, with their threads; the home channel must be one. It then answers no direct message: the plugin `files/bot-limits` drops them, for which Hermes has no setting |
 | `agent_discord_ignored_channels` | Channels it never answers in, mentioned or not: another bot's |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
@@ -123,6 +124,24 @@ private repository's `main`.
 | a file is larger than 20 MB | the bot made it: ask the bot to delete it, or delete it in the folder |
 | more than half of main's files are gone | nothing was deleted on GitHub. If it was meant, delete them there. If not, stop the bot and `helperbot-data.timer`, move `/opt/helperbot-data` away and deploy: both come back from `main` |
 | GitHub refuses the key | the deploy key was deleted or is read-only: `cat /etc/homelab/helperbot-keys/data.pub`, add it again |
+
+### A browser
+
+For a bot with `agent_sandbox`, which brings the network rule. `memory_mib` is the only setting.
+
+```yaml
+        agent_browser: {memory_mib: 1024}
+```
+
+- **What it is:** Patchright's own MCP server with the Chromium of Playwright's image, built on the VM from `files/browser`, in the container
+  `helperbot-browser`. It keeps no login: each start is an empty profile.
+- **What the bot can do with it:** open, go back, read, search, click, wait, change tabs. The server also types, uploads and runs code; the
+  role does not pass those on. `files/bot-limits` refuses an address that is not `http://` or `https://`.
+- **What it can reach:** the same as the sandbox. Hermes and the browser share a second network, on which the VM has no address.
+- **Chromium's own sandbox is on.** It needs Playwright's seccomp profile, which allows user namespaces. If the VM's kernel refuses them the
+  browser does not start; do not turn the sandbox off.
+- **A new version:** move the image's digest and `patchright` in `files/browser` together (both must want the same Chromium: compare
+  `browsers.json`), the seccomp profile with them, then `browser_files_sha256` in `pins.yml`. Read what changed in the package first.
 
 ### Signing an MCP server in (once per server, by a person)
 

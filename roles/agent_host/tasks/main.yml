@@ -10,6 +10,7 @@
       - agent_discord_home_channel is defined and agent_discord_home_channel | string is match('^[0-9]{15,22}$')
       - agent_host_discord_free_response_channels | map('string') | reject('match', '^([0-9]{15,22}|[*])$') | list | length == 0
       - agent_host_discord_ignored_channels | map('string') | reject('match', '^[0-9]{15,22}$') | list | length == 0
+      - agent_host_discord_allowed_channels | map('string') | reject('match', '^[0-9]{15,22}$') | list | length == 0
       - agent_host_discord_admins | map('string') | difference(agent_discord_allowed_users | map('string') | list) | length == 0
       - edge_secrets[agent_host_container ~ '_discord_bot_token'] | default('') | length > 0
       - agent_host_local_model_only | bool or edge_secrets[agent_host_container ~ '_openrouter_api_key'] | default('') | length > 0
@@ -76,6 +77,24 @@
       agent_lan_resolver, the address of the VM's DNS server (docs/runbook.md)
     quiet: true
   when: agent_host_sandbox | length > 0
+
+# Hermes sends what nobody asked for (a background job's result) to the home channel.
+- name: The home channel is one the bot answers in
+  ansible.builtin.assert:
+    that: agent_discord_home_channel | string in agent_host_discord_allowed_channels | map('string') | list
+    fail_msg: "{{ inventory_hostname }}: agent_discord_home_channel is not in agent_discord_allowed_channels"
+    quiet: true
+  when: agent_host_discord_allowed_channels | length > 0
+
+- name: A browser is for a bot with a sandbox of its own, whose network rule covers both
+  ansible.builtin.assert:
+    that:
+      - agent_host_sandbox | length > 0
+      - agent_host_browser | list == ['memory_mib']
+      - agent_host_browser.memory_mib | default('') | string is match('^[1-9][0-9]*$')
+    fail_msg: "{{ inventory_hostname }}: agent_browser holds memory_mib only, and needs agent_sandbox (docs/runbook.md)"
+    quiet: true
+  when: agent_host_browser | length > 0
 
 # The container gets the address, not a name its resolver would have to know.
 - name: The LLM guest's tailnet address
@@ -231,6 +250,10 @@
 - name: The bot's own sandbox
   ansible.builtin.include_tasks: sandbox.yml
   when: agent_host_sandbox | length > 0
+
+- name: The bot's browser
+  ansible.builtin.include_tasks: browser.yml
+  when: agent_host_browser | length > 0
 
 - name: Images the VM holds
   ansible.builtin.command: docker image inspect --format {{ '{{' }}.Id{{ '}}' }} {{ item }}

@@ -37,6 +37,8 @@ agent_host_discord_auto_thread: "{{ agent_discord_auto_thread | default(true) }}
 agent_host_discord_free_response_channels: "{{ agent_discord_free_response_channels | default([]) }}"
 # Channels it never answers in, mentioned or not: another bot's.
 agent_host_discord_ignored_channels: "{{ agent_discord_ignored_channels | default([]) }}"
+# agent_discord_allowed_channels (inventory): the only channels it answers in; then it answers no direct message either.
+agent_host_discord_allowed_channels: "{{ agent_discord_allowed_channels | default([]) }}"
 # agent_discord_admins (inventory): who may run every slash command and approve the agent's commands; the others then get only the ones below.
 agent_host_discord_admins: "{{ agent_discord_admins | default([]) }}"
 agent_host_discord_user_commands: [new, stop]
@@ -59,6 +61,12 @@ agent_host_sandbox_slice: "{{ agent_host_container }}-sandboxes.slice"
 # files/ is what the commands write; git/, which they never see, is its history.
 agent_host_data_dir: "/opt/{{ agent_host_container }}-data"
 agent_host_keys_dir: "/etc/homelab/{{ agent_host_container }}-keys"
+# agent_browser (inventory), for a bot with a sandbox: {memory_mib}. A browser in a container of its own that keeps no login.
+agent_host_browser: "{{ agent_browser | default({}) }}"
+agent_host_browser_image: "homelab-browser:{{ browser_files_sha256[:12] }}"
+agent_host_browser_dir: "/etc/homelab/{{ agent_host_container }}-browser"
+# What it may do with a page. Hermes takes every tool of a server without a list, and this one also types, uploads and runs code.
+agent_host_browser_tools: [browser_navigate, browser_navigate_back, browser_snapshot, browser_find, browser_click, browser_wait_for, browser_tabs]
 # Every background task Hermes names; each is pinned to the local model so none falls back to a cloud provider.
 agent_host_auxiliary_tasks:
   - vision

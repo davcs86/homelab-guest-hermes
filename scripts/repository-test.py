@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """What the instance relies on: this repository deploys nothing and holds no setting or secret; homelab-proxmox's home-play
 runs its play. And what Hermes's memory relies on: a memory guest reached by a name, its key proven first."""
+import hashlib
 import ipaddress
+import json
 import re
 import subprocess
 import unittest
@@ -35,6 +37,25 @@ class CodeOnly(unittest.TestCase):
         """home-play checks this repository out at code/, beside platform/, and runs playbooks/<playbook>.yml."""
         first = yaml.safe_load((ROOT / "playbooks/hermes.yml").read_text())[0]
         self.assertEqual(first["ansible.builtin.import_playbook"], "../../platform/playbooks/instance-check.yml")
+
+
+class Browser(unittest.TestCase):
+    FILES = ROLE / "files/browser"
+
+    def test_the_pin_is_the_files_hash(self):
+        """The image's tag comes from it: with an old one a changed file would never be built."""
+        whole = hashlib.sha256(b"".join(hashlib.sha256(f.read_bytes()).digest() for f in sorted(self.FILES.iterdir()))).hexdigest()
+        self.assertEqual(load("playbooks/group_vars/all/pins.yml")["browser_files_sha256"], whole)
+
+    def test_a_step_with_a_network_runs_no_code_of_a_package(self):
+        """A build step has Docker's default network, which no bot's rule covers."""
+        steps = [x for x in (self.FILES / "Dockerfile").read_text().splitlines() if x.startswith("RUN ")]
+        self.assertEqual([s for s in steps if "--network=none" not in s], ["RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund"])
+
+    def test_every_package_has_a_hash(self):
+        lock = json.loads((self.FILES / "package-lock.json").read_text())["packages"]
+        self.assertEqual(lock[""]["dependencies"], json.loads((self.FILES / "package.json").read_text())["dependencies"])
+        self.assertEqual([n for n, p in lock.items() if n and not p["integrity"].startswith("sha512-")], [])
 
 
 class Memory(unittest.TestCase):

@@ -26,6 +26,9 @@ ExecStartPre=/bin/sh -c 'docker network inspect {{ agent_host_tools_network }} >
 {% for n in agent_host_open_networks %}
 ExecStartPre=/usr/local/sbin/agent-network {{ n.name }} {{ n.bridge }}
 {% endfor %}
+{% for n in agent_host_closed_networks %}
+ExecStartPre=/usr/local/sbin/agent-network {{ n.name }} {{ n.bridge }} --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated
+{% endfor %}
 ExecStartPre=-/usr/local/sbin/hermes-config-guard {{ agent_host_home }}/config.yaml {{ agent_host_config_copies }}
 ExecStart=/usr/bin/docker compose -f {{ agent_host_project_dir }}/compose.yaml up -d --remove-orphans
 ExecStop=/usr/bin/docker compose -f {{ agent_host_project_dir }}/compose.yaml down

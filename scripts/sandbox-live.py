@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A second bot's sandbox on a real Docker, nftables and systemd: what its commands reach, what starts without its network rule, what
-its sync sees. It changes the machine it runs on (packages, units, networks): for CI's throwaway runner, as root, with SANDBOX_LIVE=1."""
+"""A second bot's sandbox and browser on a real Docker, nftables and systemd: what its commands and pages reach, what starts without
+its network rule, what its sync sees. It changes the machine it runs on (packages, units, networks): for CI's throwaway runner, as root, with SANDBOX_LIVE=1."""
 import base64
 import importlib.util
 import json
@@ -60,7 +60,7 @@ while True:
     end = q.index(b"\\0", 12) + 5
     a = q[end - 4:end - 2] == b"\\0\\1"
     s.sendto(q[:2] + b"\\x81\\x80\\0\\1" + (b"\\0\\1" if a else b"\\0\\0") + b"\\0\\0\\0\\0" + q[12:end]
-             + (b"\\xc0\\x0c\\0\\1\\0\\1\\0\\0\\0\\x3c\\0\\4" + socket.inet_aton("203.0.113.7") if a else b""), who)
+             + (b"\\xc0\\x0c\\0\\1\\0\\1\\0\\0\\0\\x3c\\0\\4" + socket.inet_aton("PUBLIC" if b"\\6github" in q else "203.0.113.7") if a else b""), who)
 """
 REACH = """
 import json, socket, sys
@@ -136,8 +136,11 @@ class Live(unittest.TestCase):
         commit = repository("example/tool", {"homelab/Dockerfile": f"FROM {cls.agent_image}\nENTRYPOINT []\nRUN --network=none touch /built\n"})
         repository("example/tool-data", {"tracker.md": "row 1\n"})
         sandbox = {**second_bot.SANDBOX["agent_sandbox"], "commit": commit}
-        cls.host = {**second_bot.HOST, "agent_second_bot": {**second_bot.MAP, "agent_sandbox": sandbox, "agent_lan_resolver": RESOLVER}}
+        cls.host = {**second_bot.HOST, "agent_second_bot": {
+            **second_bot.MAP, **second_bot.BROWSER, "agent_sandbox": sandbox, "agent_lan_resolver": RESOLVER}}
+        cls.engine = second_bot.templar(cls.host, True, _agent_llm_ip=LLM, _agent_memory_ip=RESOLVER, agent_host_memory_port=8080)
         cls.write_files()
+        cls.browser()
         cls.start_ssh()
         cls.behind()
         # As the role does it, before anything uses the network.
@@ -175,6 +178,29 @@ class Live(unittest.TestCase):
         COMPOSE.write_text(yaml.safe_dump(compose))
 
     @classmethod
+    def browser(cls):
+        """Its image, and the plugin where Hermes looks for it."""
+        # Ubuntu's own rule against user namespaces, which Debian does not have.
+        sh("sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0")
+        folder = Path(f"/etc/homelab/{BOT}-browser")
+        shutil.copytree(ROOT / "roles/agent_host/files/browser", folder)
+        sh("docker", "build", "--quiet", "--tag", cls.value("agent_host_browser_image"), folder)
+        home = Path(f"/opt/{BOT}")
+        shutil.copytree(ROOT / "roles/agent_host/files/bot-limits", home / "plugins/bot-limits")
+        (home / "config.yaml").write_text("plugins:\n  enabled:\n    - bot-limits\n")
+        sh("chown", "-R", "10000:10000", home)
+
+    @classmethod
+    def value(cls, name):
+        from ansible.template import trust_as_template
+        return cls.engine.template(trust_as_template("{{ %s }}" % name))
+
+    def verify(self, name):
+        """A step of the role's own verify.yml, as the deploy runs it."""
+        spec = second_bot.task(name, "verify")["ansible.builtin.command"]
+        return sh(*self.engine.template(spec["argv"]), input=spec["stdin"])
+
+    @classmethod
     def start_ssh(cls):
         cls.allow("git-shell -c \"$SSH_ORIGINAL_COMMAND\"")
         Path("/run/sshd").mkdir(exist_ok=True)
@@ -198,7 +224,7 @@ class Live(unittest.TestCase):
                         "ip link set tailscale0 up", f"ip -n behind addr add {LLM}/24 dev peer0", f"ip -n behind addr add {RESOLVER}/24 dev peer0",
                         "ip -n behind link set peer0 up", "ip -n behind link set lo up", f"ip -n behind route add default via {LINK}"):
             sh(*command.split())
-        for argv in (["ip", "netns", "exec", "behind", "python3", "-c", BEHIND], ["python3", "-m", "http.server", str(SERVICE)]):
+        for argv in (["ip", "netns", "exec", "behind", "python3", "-c", BEHIND.replace("PUBLIC", socket.gethostbyname("github.com"))], ["python3", "-m", "http.server", str(SERVICE)]):
             cls.addClassCleanup(subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/var/empty" if Path("/var/empty").is_dir() else "/").kill)
         sh("nft", "-f", "-", input=HOMELAB)
         wait("the model's guest answers the VM", lambda: sh("curl", "-sfm2", f"http://{LLM}:11434/", ok=False).returncode == 0)
@@ -261,8 +287,7 @@ print("ANSWER" + json.dumps(answer))
             sh("systemctl", "daemon-reload")
 
     def test_3_what_a_command_reaches(self):
-        for name, bridge in ((f"{BOT}-sandbox", BRIDGE),):
-            sh("/usr/local/sbin/agent-network", name, bridge)
+        sh("/usr/local/sbin/agent-network", f"{BOT}-sandbox", BRIDGE)
         gateway = json.loads(sh("docker", "network", "inspect", f"{BOT}-sandbox").stdout)[0]["IPAM"]["Config"][0]["Gateway"]
         sh("docker", "run", "-d", "--rm", "--name", "neighbour", "--network", f"{BOT}-sandbox", "--entrypoint", "python3", self.agent_image,
            "-m", "http.server", "8000")
@@ -338,6 +363,63 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
         sh("systemctl", "start", f"{BOT}.service")
         self.assertTrue(running())
 
+    def test_7_what_the_browser_reaches(self):
+        self.assertTrue(running())
+        browser = f"{BOT}-browser"
+        self.assertEqual(sh("ip", "-4", "-o", "addr", "show", "dev", "br-843bd265b").stdout, "", "the VM has an address on the closed network")
+        web = json.loads(sh("docker", "network", "inspect", f"{BOT}-web").stdout)[0]["IPAM"]["Config"][0]["Gateway"]
+        targets = {"public": ("github.com", 443), "llm": (LLM, 11434), "resolver's other port": (RESOLVER, 8080),
+                   **{f"vm at {a}": (a, SERVICE) for a in (web, "172.17.0.1", LINK)}}
+        script = """
+const net = require("net"), dns = require("dns").promises, to = JSON.parse(process.argv[1]), out = {};
+const answers = (host, port) => new Promise(done => { const s = net.connect({host, port, timeout: 4000});
+  const end = ok => { s.destroy(); done(ok); };
+  s.on("connect", () => end(true)).on("timeout", () => end(false)).on("error", () => end(false)); });
+(async () => {
+  out.dns = await dns.lookup("anything.example").then(a => a.address === "203.0.113.7", () => false);
+  for (const [name, [host, port]] of Object.entries(to)) out[name] = await answers(host, port);
+  console.log("REACH" + JSON.stringify(out));
+})();"""
+        # The test's resolver knows one address only: the public page goes by its own.
+        targets["public"] = (socket.gethostbyname("github.com"), 443)
+
+        def reach():
+            return json.loads(sh("docker", "exec", browser, "node", "-e", script, json.dumps(targets)).stdout.split("REACH")[1])
+        everything = {"dns": True, **dict.fromkeys(targets, True)}
+        sh("nft", "delete", "table", "inet", TABLE)
+        self.assertEqual(reach(), everything, "without the rule: otherwise the next look proves nothing")
+        sh("systemctl", "reload", f"{BOT}-net.service")
+        self.assertEqual(reach(), {k: k in ("dns", "public") for k in everything})
+
+    def test_8_the_browser_opens_a_page_for_hermes_and_keeps_its_own_sandbox(self):
+        self.verify("Hermes reaches the browser, and has the tools the role lists and no other")
+        # A page inside the browser's reach: a neighbour of the test's own on its open network, with the rule out of the way.
+        sh("docker", "run", "-d", "--rm", "--name", "page", "--network", f"{BOT}-web", "--entrypoint", "sh", self.agent_image, "-c",
+           "mkdir /p && cd /p && echo '<title>T</title><h1>A real page</h1><p id=x></p><script>x.textContent=6*7</script>' > index.html"
+           " && exec python3 -m http.server 80")
+        self.addCleanup(sh, "docker", "rm", "-f", "page", ok=False)
+        page = json.loads(sh("docker", "inspect", "page").stdout)[0]["NetworkSettings"]["Networks"][f"{BOT}-web"]["IPAddress"]
+        sh("nft", "delete", "table", "inet", TABLE)
+        self.addCleanup(sh, "systemctl", "reload", f"{BOT}-net.service")
+        out = sh("docker", "exec", "-i", "-u", "10000", "-e", f"HOME=/opt/{BOT}", "-w", "/opt/hermes", BOT, "/opt/hermes/.venv/bin/python", "-", page,
+                 input="""
+import sys
+from tools.mcp.discovery import discover_mcp_tools
+from tools.registry import registry
+discover_mcp_tools()
+print("OPENED", registry.dispatch("mcp__web_pages__browser_navigate", {"url": f"http://{sys.argv[1]}/"}))
+print("SEEN", registry.dispatch("mcp__web_pages__browser_snapshot", {}))
+""").stdout
+        self.assertIn("A real page", out)
+        self.assertIn("42", out.split("SEEN")[1])
+        processes = sh("docker", "top", f"{BOT}-browser", "-eo", "args").stdout
+        self.assertIn("--type=renderer", processes)
+        self.assertNotIn("no-sandbox", processes)
+
+    def test_9_the_deploys_own_checks(self):
+        self.verify("The bot answers no direct message, and its browser opens web pages only")
+        self.verify("The network of the bot's commands reaches the internet and neither the model nor the memory")
+
     def crash(self):
         """Docker, containerd and the bot's processes die at once, as in a crash of the VM; Docker then starts again."""
         pid = int(sh("docker", "inspect", "-f", "{{.State.Pid}}", BOT).stdout)
@@ -349,7 +431,7 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
         wait("Docker answers", lambda: sh("docker", "info", ok=False).returncode == 0)
         time.sleep(10)
 
-    def test_7_after_a_crash_docker_does_not_start_it_by_itself(self):
+    def test_a_crash_and_docker_does_not_start_it_by_itself(self):
         role = COMPOSE.read_text()
         self.assertEqual(self.wanted["services"][BOT]["restart"], "no")
         for policy, comes_back in (("on-failure", True), ("no", False)):
