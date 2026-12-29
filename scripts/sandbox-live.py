@@ -350,16 +350,27 @@ answer["env"] = [e.split("=")[0] for e in info["Config"]["Env"]]
         self.assertTrue(running())
 
     def crash(self):
-        """Docker, containerd and the bot's processes die at once, as in a crash of the VM; Docker then starts again."""
+        """As if the VM lost its power: no process of Docker's or the bot's is left, /run is empty, and the disk still says `running`."""
         pid = int(sh("docker", "inspect", "-f", "{{.State.Pid}}", BOT).stdout)
         self.assertGreater(pid, 1, "0 would be this test's own group, and with it CI's runner")
+        for unit in ("docker", "containerd"):
+            drop = Path(f"/run/systemd/system/{unit}.service.d/crash.conf")
+            drop.parent.mkdir(parents=True, exist_ok=True)
+            drop.write_text("[Service]\nRestart=no\n")
+        sh("systemctl", "daemon-reload")
         sh("systemctl", "kill", "-s", "KILL", "docker.service", "containerd.service")
         os.kill(pid, signal.SIGKILL)
-        time.sleep(3)
+        time.sleep(2)
+        for point in reversed([line.split()[1] for line in Path("/proc/mounts").read_text().splitlines()]):
+            if point.startswith(("/run/docker/", "/run/containerd/", "/var/lib/docker/", "/var/lib/containerd/")):
+                sh("umount", "-l", point)
+        for state in ("/run/docker", "/run/containerd"):
+            shutil.rmtree(state, ignore_errors=True)
         sh("systemctl", "reset-failed")
         sh("systemctl", "start", "docker.service")
         wait("Docker answers", lambda: sh("docker", "info", ok=False).returncode == 0)
         time.sleep(10)
+        print("after the crash:", sh("docker", "inspect", "-f", "{{json .State}}", BOT).stdout, file=sys.stderr)
 
     def test_7_after_a_crash_docker_does_not_start_it_by_itself(self):
         role = COMPOSE.read_text()
