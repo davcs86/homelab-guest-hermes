@@ -138,8 +138,9 @@ For a bot with `agent_sandbox`, which brings the network rule. `memory_mib` is t
 - **What the bot can do with it:** open, go back, read, search, click, wait, change tabs. The server also types, uploads and runs code; the
   role does not pass those on. `files/bot-limits` refuses an address that is not `http://` or `https://`.
 - **What it can reach:** the same as the sandbox. Hermes and the browser share a second network, on which the VM has no address.
-- **Chromium's own sandbox is on.** It needs Playwright's seccomp profile, which allows user namespaces. If the VM's kernel refuses them the
-  browser does not start; do not turn the sandbox off.
+- **Chromium's own sandbox is on.** It needs Playwright's seccomp profile, which allows user namespaces, and the capability `SYS_CHROOT`,
+  without which that profile refuses `chroot`. The server's user cannot use it itself. If the VM's kernel refuses user namespaces the browser
+  does not start; do not turn the sandbox off.
 - **A new version:** move the image's digest and `patchright` in `files/browser` together (both must want the same Chromium: compare
   `browsers.json`), the seccomp profile with them, then `browser_files_sha256` in `pins.yml`. Read what changed in the package first.
 

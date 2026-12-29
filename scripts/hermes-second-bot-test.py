@@ -226,7 +226,7 @@ class Browser(unittest.TestCase):
         self.assertEqual((bot["networks"], sorted(compose["networks"])), (["default", "browser"], ["browser", "web"]))
         self.assertEqual({k: v for k, v in browser.items() if k not in ("command", "image")}, {
             "container_name": "helperbot-browser", "restart": "no", "init": True, "read_only": True, "tmpfs": ["/tmp:mode=1777"],
-            "environment": {"HOME": "/tmp"}, "cap_drop": ["ALL"], "pids_limit": 512, "mem_limit": "1024m", "memswap_limit": "1024m",
+            "environment": {"HOME": "/tmp"}, "cap_drop": ["ALL"], "cap_add": ["SYS_CHROOT"], "pids_limit": 512, "mem_limit": "1024m", "memswap_limit": "1024m",
             "security_opt": ["no-new-privileges:true", "seccomp=/etc/homelab/helperbot-browser/seccomp.json"], "dns": ["192.0.2.1"],
             "networks": ["browser", "web"]})
         self.assertIn("--sandbox", browser["command"])

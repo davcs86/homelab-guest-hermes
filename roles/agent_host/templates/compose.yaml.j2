@@ -57,6 +57,8 @@ services:
     environment:
       HOME: /tmp
     cap_drop: [ALL]
+    # Chromium's sandbox calls chroot in a user namespace of its own; Docker's filter lets that through only for a container with this.
+    cap_add: [SYS_CHROOT]
     security_opt: ["no-new-privileges:true", "seccomp={{ agent_host_browser_dir }}/seccomp.json"]
     mem_limit: {{ agent_host_browser.memory_mib }}m
     memswap_limit: {{ agent_host_browser.memory_mib }}m

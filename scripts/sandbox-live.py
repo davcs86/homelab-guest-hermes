@@ -183,8 +183,6 @@ class Live(unittest.TestCase):
         compose = yaml.safe_load(COMPOSE.read_text())
         cls.wanted = json.loads(json.dumps(compose))
         compose["services"][BOT] |= {"entrypoint": ["sleep", "infinity"], "command": []}
-        # NOT in the role yet, an open question: Chromium's own sandbox calls chroot, which Docker's filter allows only with this capability.
-        compose["services"][f"{BOT}-browser"]["cap_add"] = ["SYS_CHROOT"]
         COMPOSE.write_text(yaml.safe_dump(compose))
 
     @classmethod
@@ -443,7 +441,13 @@ for (const p of fs.readdirSync("/proc").filter(n => +n)) try {
   let user = "?"; try { user = fs.readlinkSync(`/proc/${p}/ns/user`); } catch {}
   console.log(kind, status, user);
 } catch {}"""
-        print("the browser's processes:", sh("docker", "exec", f"{BOT}-browser", "node", "-e", look).stdout, sep="\n", file=sys.stderr)
+        looks = [line.rsplit(" ", 1) for line in sh("docker", "exec", f"{BOT}-browser", "node", "-e", look).stdout.splitlines()]
+        container = next(user for what, user in looks if what.startswith("server"))
+        for what, user in looks:
+            self.assertIn("NoNewPrivs: 1", what)
+            if user == container:
+                self.assertIn("CapEff: 0000000000000000", what)
+            self.assertFalse(what.startswith("--type=renderer") and user == container, "a page's process in the container's namespace")
         processes = sh("docker", "top", f"{BOT}-browser", "-eo", "pid,args").stdout
         self.assertIn("--type=renderer", processes)
         self.assertNotIn("no-sandbox", processes)
