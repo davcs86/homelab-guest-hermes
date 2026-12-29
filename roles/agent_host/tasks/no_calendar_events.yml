@@ -1,5 +1,6 @@
 ---
-# A plugin of this repository that refuses every tool call creating a calendar event (files/no-calendar-events).
+# A plugin of this repository that refuses every tool call creating a calendar event (files/no-calendar-events). A bot with
+# agent_sends_nothing has files/sends-nothing in its place: chat_plugins.yml swaps the two before one restart.
 - name: The plugin's folder
   ansible.builtin.file:
     path: "{{ agent_host_home }}/plugins/no-calendar-events"
@@ -25,11 +26,12 @@
   changed_when: false
   failed_when: _agent_plugins_enabled.stdout | default('') | trim != '1'
 
-- name: It is in Hermes's list of enabled plugins
+- name: It is in Hermes's list of enabled plugins, unless the bot may create events without guests
   ansible.builtin.lineinfile:
     path: "{{ agent_host_home }}/config.yaml"
     insertafter: "^  enabled:$"
     line: "    - no-calendar-events"
+  when: not agent_host_sends_nothing | bool
   notify: Restart Hermes
 
 - name: The guard holds a copy with that line

@@ -35,7 +35,7 @@ Who may use it, where, and with what (all optional):
 | `agent_model_aliases: {big: {provider: openrouter, model: example/model-1}}` | `/model big` switches a chat to that model. A small local model misspells a long model name when it tells a person the command |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
-| `agent_apps_read_only: true` | The plugin `files/apps-read-only` lets the bot read a connected Gmail and Google Calendar and write mail drafts. Every other call to a connected app is refused, so also a new tool and an app it does not list: read what it does, then add it to `ALLOWED`. It changes no event, not even without guests. It does not cover an MCP server |
+| `agent_sends_nothing: true` | For a bot that writes to nobody but the people it chats with. The plugin `files/sends-nothing` lets it read a connected Gmail and Google Calendar, write mail drafts and create events without guests. Every other call to a connected app is refused, so also a change to an event, a new tool and an app it does not list: read what it does, then add it to `ALLOWED`. It takes the place of `files/no-calendar-events`. It does not cover an MCP server |
 | `agent_super_agent: true` | The plugin `hermes-super-agent`, at `pins.yml`'s commit, governs the Discord chats |
 
 **Super-agent** hands long work to background subagents and keeps a ledger of it in
@@ -196,8 +196,8 @@ its `memory_workspaces`. Hermes calls its API over the tailnet with that workspa
 - **Family memory.** `agent_memory_family: true` turns Hermes's own notes file (`/opt/data/memories/MEMORY.md`) on as
   a memory every person shares, and tells Hermes when to write there: on an explicit request, or for a plan stated in
   a shared channel, never from a DM unasked. The model keeps that rule, nothing enforces it; the file is readable.
-- **No calendar events.** The plugin `files/no-calendar-events` refuses every tool call that would create a calendar
-  event, in Google Calendar or on a paired phone, whoever asks; each converge checks it. Reading, changing and deleting
+- **No calendar events,** unless the bot has `agent_sends_nothing`. The plugin `files/no-calendar-events` refuses every tool call that would
+  create a calendar event, in Google Calendar or on a paired phone, whoever asks; each converge checks it. Reading, changing and deleting
   still work. A Google Calendar tool it does not know is refused: read what it does, then add it to `ALLOWED`. Another
   calendar app's connector is not covered.
 - **Dumps, restore and deleting a person's memory** are the memory guest's (`homelab-proxmox` `docs/runbooks/memory-host.md`).

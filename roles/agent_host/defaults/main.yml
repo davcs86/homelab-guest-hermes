@@ -48,8 +48,9 @@ agent_host_environment_hint: "{{ agent_environment_hint | default('') }}"
 agent_host_model_aliases: "{{ agent_model_aliases | default({}) }}"
 # agent_local_model_only (inventory): no turn runs on another model, and Hermes gets no OpenRouter key.
 agent_host_local_model_only: "{{ agent_local_model_only | default(false) }}"
-# agent_apps_read_only (inventory): in connected apps it reads mail and calendars and writes mail drafts, nothing else.
-agent_host_apps_read_only: "{{ agent_apps_read_only | default(false) }}"
+# agent_sends_nothing (inventory): in connected apps it reads mail and calendars, writes mail drafts and creates events without guests,
+# nothing else. It then has files/sends-nothing in place of the block on every calendar event.
+agent_host_sends_nothing: "{{ agent_sends_nothing | default(false) }}"
 # agent_super_agent (inventory): the plugin super-agent governs the Discord chats. Its own 60 and 120 seconds would cut off
 # ordinary turns: on the first host one took 109, and reading a full context 267.
 agent_host_super_agent: "{{ agent_super_agent | default(false) }}"
