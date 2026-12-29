@@ -15,11 +15,26 @@
            "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-"]
     stdin: |
       from hermes_cli.plugins import get_pre_tool_call_block_message as refused
-      for name in ("connectors__googlecalendar__CREATE_EVENT", "mobile_calendar_create"):
+      for name in ("connectors__googlecalendar__CREATE_EVENT", "connectors__gmail__GOOGLECALENDAR_CREATE_EVENT", "mobile_calendar_create"):
           assert refused(name, {}), name + " is not refused"
       assert not refused("connectors__googlecalendar__EVENTS_LIST", {}), "reading the calendar is refused"
   changed_when: false
   when: not agent_host_sends_nothing | bool and not ansible_check_mode
+
+- name: Hermes adds no tool from a chat, and still connects a person's apps
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-"]
+    stdin: |
+      from hermes_cli.plugins import get_pre_tool_call_block_message as refused
+      from tools.connectors.targets import CONNECTOR_ACTIONS, MCP_ACTIONS
+      for action in MCP_ACTIONS:
+          assert refused("manage_connections", {"action": action}), action + " is not refused"
+      assert refused("manage_catalog", {"action": "install"}), "manage_catalog is not refused"
+      for action in CONNECTOR_ACTIONS:
+          assert not refused("manage_connections", {"action": action}), action + " is refused"
+  changed_when: false
+  when: not ansible_check_mode
 
 # The same policy step. The names are the apps' own, as Hermes composes them.
 - name: Hermes sends nothing, invites nobody, and still writes drafts and events without guests

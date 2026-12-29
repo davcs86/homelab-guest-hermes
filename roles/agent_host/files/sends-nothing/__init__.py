@@ -29,7 +29,7 @@ def no_guests(args):
 
 
 def refuse(tool_name="", args=None, **_):
-    # Hermes lets a call through when a hook raises, so an error here is a refusal.
+    # An error here is a refusal by itself, without counting on what Hermes does with a hook that raises.
     try:
         name = tool_name.lower()
         if not name.startswith(APPS):

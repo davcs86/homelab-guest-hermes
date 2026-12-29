@@ -329,7 +329,7 @@
 - name: Hermes creates no calendar event, or none with guests
   ansible.builtin.include_tasks: no_calendar_events.yml
 
-- name: The plugins the inventory turns on
+- name: No tool is added from a chat, and the plugins the inventory turns on
   ansible.builtin.include_tasks: chat_plugins.yml
 
 - name: Behaviour checks of the memory rules, run by hand
