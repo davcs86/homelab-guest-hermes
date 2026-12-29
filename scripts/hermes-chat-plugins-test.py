@@ -73,6 +73,9 @@ class Context:
         self.settings, self.hooks = settings, {}
 
     def get_config(self, key, default=None):
+        # Hermes 0.23.6, hermes_cli/plugins_state.py: these names are its own, and asking for one raises.
+        if key.split(".")[0].lower() in ("model", "plugins", "security", "settings"):
+            raise ValueError(key)
         return self.settings.get(key, default)
 
     def register_hook(self, name, callback):
@@ -104,6 +107,13 @@ class LocalModelOnly(unittest.TestCase):
 
     def test_without_its_setting_every_model_is_refused(self):
         self.assertEqual(self.answer({}, "example-model:9b")["action"], "block")
+
+    def test_a_setting_that_cannot_be_read_refuses_every_model(self):
+        """Hermes logs a hook that raises and lets the turn run."""
+        class Broken(dict):
+            def get(self, *_):
+                raise OSError
+        self.assertEqual(self.answer(Broken(), "example-model:9b")["action"], "block")
 
     def test_the_cloud_key_is_in_the_container_only_without_it(self):
         self.assertNotIn("cloud-key", environment())

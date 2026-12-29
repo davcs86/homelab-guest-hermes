@@ -115,7 +115,7 @@ agent_host_managed_local_model_only:
     entries:
       local-model-only:
         settings:
-          model: "{{ agent_model }}"
+          local_model: "{{ agent_model }}"    # Hermes refuses a plugin's setting named model
 agent_host_managed: >-
   {{ agent_host_managed_base
      | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
