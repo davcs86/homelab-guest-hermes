@@ -6,7 +6,11 @@ MESSAGE = "This bot answers with the local model only ({local}). Send /new to go
 def register(ctx):
     def refuse(model="", **_):
         # Read at each turn, from Hermes's managed scope. Without the setting no model is the local one: all are refused.
-        local = ctx.get_config("model")
+        # Hermes lets a turn run when this hook raises.
+        try:
+            local = ctx.get_config("local_model")
+        except Exception:  # noqa: BLE001
+            local = None
         if local and model == local:
             return None
         return {"action": "block", "message": MESSAGE.format(local=local or "not set")}

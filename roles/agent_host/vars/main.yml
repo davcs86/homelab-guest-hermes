@@ -115,7 +115,7 @@ agent_host_managed_local_model_only:
     entries:
       local-model-only:
         settings:
-          model: "{{ agent_model }}"
+          local_model: "{{ agent_model }}"    # Hermes refuses a plugin's setting named model
 # The label Hermes 0.23.6 gives its sandbox containers (terminal_backends/docker.py, _container_identity); verify.yml asks it.
 agent_host_sandbox_label: >-
   {{ 'hermes-profile=' ~ (agent_host_container ~ '-' ~ (agent_host_container | hash('sha256'))[:12] if agent_host_second else 'default') }}
