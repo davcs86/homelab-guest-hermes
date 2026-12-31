@@ -45,6 +45,8 @@ agent_host_discord_admins: "{{ agent_discord_admins | default([]) }}"
 agent_host_discord_user_commands: [new, stop]
 # agent_environment_hint (inventory): text Hermes adds to its instructions, for what is in the bot's sandbox and how to use it.
 agent_host_environment_hint: "{{ agent_environment_hint | default('') }}"
+# agent_jobs (inventory): the bot's scheduled jobs, all of them; without it a deploy leaves the ones the bot has. Keys: files/agent-jobs.py.
+agent_host_jobs: "{{ agent_jobs | default(none) }}"
 # agent_read_max_chars (inventory): {file, command}, the most one file read and one command give the model; Hermes's own 100000 and 50000
 # are half of a small model's context.
 agent_host_read_max_chars: "{{ {'file': 100000, 'command': 50000} | combine(agent_read_max_chars | default({})) }}"

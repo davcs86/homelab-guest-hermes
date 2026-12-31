@@ -1,0 +1,9 @@
+---
+- name: The bot's scheduled jobs are the inventory's
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, "{{ agent_host_uid }}", -e, "HOME={{ agent_host_home }}", -w, /opt/hermes,
+           "{{ agent_host_container }}", /opt/hermes/.venv/bin/python, "-", "{{ agent_host_jobs | to_json }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'agent-jobs.py') }}"
+  register: _agent_jobs
+  changed_when: "'changed' in _agent_jobs.stdout_lines"
+  when: not ansible_check_mode

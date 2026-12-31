@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""The skills of a sandbox's image and the instance's SOUL.md: what the bot's home then holds, and what verify.yml still refuses."""
+"""What an instance adds to a bot: the skills of its sandbox's image, its SOUL.md, its limits on one read, its scheduled jobs."""
 import importlib.util
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -87,6 +89,65 @@ class Soul(unittest.TestCase):
         text = e.template(own["ansible.builtin.copy"]["content"])
         self.assertTrue(text.startswith("You are Sam's helper.\n\n<!-- BEGIN homelab: memory -->\n## Memory\n"), text[:200])
         self.assertTrue(text.endswith("facts about a person.\n<!-- END homelab: memory -->\n"), text[-200:])
+
+
+CRON = '''
+import json, pathlib
+STORE = pathlib.Path(__file__).with_name("jobs.json")
+def list_jobs(include_disabled=False): return json.loads(STORE.read_text()) if STORE.exists() else []
+def save(jobs): STORE.write_text(json.dumps(jobs))
+def parse_schedule(text):
+    if len(text.split()) != 5: raise ValueError("Invalid schedule")
+    return {"kind": "cron", "expr": text}
+def create_job(schedule, **job):
+    jobs = list_jobs()
+    save([*jobs, {"id": f"id{len(jobs)}-{job['name']}", "schedule": parse_schedule(schedule), **{k: v for k, v in job.items() if v is not None}}])
+def update_job(ref, new):
+    new = {**new, **({"schedule": parse_schedule(new["schedule"])} if "schedule" in new else {})}
+    save([{**j, **new} if j["id"] == ref else j for j in list_jobs()])
+def remove_job(ref):
+    save([j for j in list_jobs() if j["id"] != ref])
+    return True
+'''
+SCAN = {"name": "scan", "schedule": "0 5 * * *", "prompt": "Scan.", "skills": ["scan"], "timezone": "Etc/UTC"}
+DIGEST = {"name": "digest", "schedule": "0 7 * * *", "prompt": "Sum up.", "deliver": "discord"}
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="jobs-")
+        self.addCleanup(tmp.cleanup)
+        self.cron = Path(tmp.name) / "cron"
+        self.cron.mkdir()
+        (self.cron / "jobs.py").write_text(CRON)
+
+    def run_it(self, *jobs):
+        return subprocess.run([sys.executable, "-", json.dumps(jobs)], cwd=self.cron.parent, capture_output=True, text=True, check=False,
+                              input=(ROOT / "roles/agent_host/files/agent-jobs.py").read_text())
+
+    def held(self):
+        return {j["name"]: (j["id"], j["schedule"]["expr"], j["prompt"]) for j in json.loads((self.cron / "jobs.json").read_text())}
+
+    def test_the_bot_has_the_inventorys_jobs(self):
+        self.assertEqual(self.run_it(SCAN, DIGEST).stdout, "changed\n")
+        first = self.held()
+        self.assertEqual(first, {"scan": ("id0-scan", "0 5 * * *", "Scan."), "digest": ("id1-digest", "0 7 * * *", "Sum up.")})
+        self.assertEqual((self.run_it(SCAN, DIGEST).stdout, self.held()), ("", first))
+        self.assertEqual(self.run_it({**SCAN, "schedule": "0 6 * * *", "prompt": "Scan now."}, DIGEST).stdout, "changed\n")
+        self.assertEqual(self.held(), {**first, "scan": ("id0-scan", "0 6 * * *", "Scan now.")})
+        self.assertEqual((self.run_it(DIGEST).stdout, self.held()), ("changed\n", {"digest": first["digest"]}))
+        self.assertEqual((self.run_it().stdout, self.held()), ("changed\n", {}))
+
+    def test_a_list_with_a_mistake_changes_nothing(self):
+        self.run_it(SCAN)
+        for wrong in ([DIGEST, DIGEST], [{**DIGEST, "model": "example/cloud-model"}], [{**DIGEST, "prompt": ""}], [{**DIGEST, "schedule": "0 7 * *"}]):
+            self.assertNotEqual(self.run_it(*wrong).returncode, 0)
+            self.assertEqual(list(self.held()), ["scan"])
+
+    def test_without_the_key_a_deploy_leaves_the_jobs(self):
+        run = bot.task("The bot's scheduled jobs", "main")
+        for change, runs in (({}, False), ({"agent_jobs": []}, True), ({"agent_jobs": [SCAN]}, True)):
+            self.assertIs(engine(change).evaluate_conditional(run["when"]), runs)
 
 
 class ReadLimits(unittest.TestCase):
