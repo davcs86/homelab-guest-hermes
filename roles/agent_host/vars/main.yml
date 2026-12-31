@@ -64,6 +64,9 @@ agent_host_managed_base:
     disabled_toolsets: "{{ agent_host_disabled_toolsets }}"
   delegation:
     max_concurrent_children: 1
+  file_read_max_chars: "{{ agent_host_read_max_chars.file | int }}"
+  tool_output:
+    max_bytes: "{{ agent_host_read_max_chars.command | int }}"
   skills:
     write_approval: true
   web:

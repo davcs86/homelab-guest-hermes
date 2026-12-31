@@ -89,5 +89,14 @@ class Soul(unittest.TestCase):
         self.assertTrue(text.endswith("facts about a person.\n<!-- END homelab: memory -->\n"), text[-200:])
 
 
+class ReadLimits(unittest.TestCase):
+    def test_one_read_is_cut_where_the_inventory_says(self):
+        for change, limits in (({}, (100000, 50000)), ({"agent_read_max_chars": {"file": 40000}}, (40000, 50000)),
+                               ({"agent_read_max_chars": {"file": 40000, "command": 30000}}, (40000, 30000))):
+            host = {**bot.HOST, "agent_second_bot": {**bot.MAP, **change}}
+            settings = bot.yaml.safe_load(bot.files(host, True)["/etc/helperbot-managed/config.yaml"])
+            self.assertEqual((settings["file_read_max_chars"], settings["tool_output"]["max_bytes"]), limits)
+
+
 if __name__ == "__main__":
     unittest.main()
