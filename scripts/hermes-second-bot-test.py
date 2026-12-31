@@ -358,11 +358,14 @@ class Sandbox(unittest.TestCase):
                 self.assertTrue(self.refused(drop=(key,)))
         for key, value in (("repo", "https://github.com/example/tool"), ("commit", "main"), ("commit", "0" * 39), ("dockerfile", "../Dockerfile"),
                            ("dockerfile", "/etc/passwd"), ("mount", "work"), ("mount", "/root"), ("mount", "/opt"), ("mount", "/work:rw"),
-                           ("data_repo", "example/tool data"), ("memory_mib", 0), ("memory_mib", "2g"), ("network", "host")):
+                           ("data_repo", "example/tool data"), ("memory_mib", 0), ("memory_mib", "2g"), ("network", "host"),
+                           ("skills", "homelab/skills"), ("skills", "/opt/../etc"), ("skills", "")):
             with self.subTest((key, value)):
                 self.assertTrue(self.refused(**{key: value}))
         check = task("A sandbox of the instance's own is a second bot's and is described in full", "main")
         self.assertEqual(held(check["when"], templar(WITH_SECOND, True)), [False])
+
+        self.assertFalse(self.refused(skills="/opt/tool/skills"))
 
     def test_an_old_probe_is_refused(self):
         look = next(t for t in SECOND_PLAY["pre_tasks"] if "watches the sandbox" in t["name"])

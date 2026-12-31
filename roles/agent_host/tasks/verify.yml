@@ -199,14 +199,15 @@
     depth: 3
   register: _agent_skills
 
-- name: Every skill is Hermes's own essential one or one the inventory lists
+- name: Every skill is Hermes's own essential one, one of the sandbox's image or one the inventory lists
   ansible.builtin.assert:
     that: _extra | length == 0
     fail_msg: "{{ inventory_hostname }} holds skills the inventory's agent_skills does not list: {{ _extra | join(', ') }}"
     quiet: true
   vars:
     _extra: >-
-      {{ _agent_skills.files | default([]) | map(attribute='path') | map('dirname') | map('basename')
+      {{ _agent_skills.files | default([]) | map(attribute='path')
+         | reject('match', (agent_host_image_skills or '/nowhere') ~ '/') | map('dirname') | map('basename')
          | difference(['hermes-agent'] + (agent_skills | default([]))) | list }}
 
 # With a second bot only its run looks: until that run has written its file, the probe says probe-config.

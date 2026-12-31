@@ -45,6 +45,8 @@ agent_host_discord_admins: "{{ agent_discord_admins | default([]) }}"
 agent_host_discord_user_commands: [new, stop]
 # agent_environment_hint (inventory): text Hermes adds to its instructions, for what is in the bot's sandbox and how to use it.
 agent_host_environment_hint: "{{ agent_environment_hint | default('') }}"
+# agent_soul (inventory): the bot's SOUL.md, who it is, in place of Hermes's own; the words on its memory follow it.
+agent_host_soul: "{{ agent_soul | default('') }}"
 # agent_model_aliases (inventory): {<short name>: {provider, model}}, for /model <short name>.
 agent_host_model_aliases: "{{ agent_model_aliases | default({}) }}"
 # agent_local_model_only (inventory): no turn runs on another model, and Hermes gets no OpenRouter key.
@@ -62,8 +64,11 @@ agent_host_sandbox_image: >-
   {{ 'homelab-sandbox/' ~ agent_host_container ~ ':' ~ agent_host_sandbox.commit if agent_host_sandbox
      else 'nousresearch/hermes-sandbox:v' ~ hermes_version ~ '-desktop@sha256:' ~ hermes_sandbox_image_sha256 }}
 # A second bot's commands in an image of the instance's own, with a kept folder and the internet: {repo, commit, dockerfile,
-# mount, data_repo, memory_mib}. Without it they run in Hermes's image, with no network and nothing kept.
+# mount, data_repo, memory_mib}, and `skills` if it brings some. Without it they run in Hermes's image, with no network and nothing kept.
 agent_host_sandbox: "{{ agent_sandbox | default({}) }}"
+# Where the bot finds the skills of the image: a category of its own, named after the repository. Empty: the image brings none.
+agent_host_image_skills: >-
+  {{ agent_host_home ~ '/skills/' ~ (agent_host_sandbox.repo | basename) if agent_host_sandbox.skills | default('') else '' }}
 agent_host_lan_resolver: "{{ agent_lan_resolver | default('') }}"
 agent_host_sandbox_slice: "{{ agent_host_container }}-sandboxes.slice"
 # files/ is what the commands write; git/, which they never see, is its history.

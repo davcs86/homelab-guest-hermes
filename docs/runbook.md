@@ -33,6 +33,7 @@ Who may use it, where, and with what (all optional):
 | `agent_discord_allowed_channels` | The only channels it answers in, with their threads; the home channel must be one. It then answers no direct message: the plugin `files/bot-limits` drops them, for which Hermes has no setting |
 | `agent_discord_ignored_channels` | Channels it never answers in, mentioned or not: another bot's. `["*"]` is every channel: it then answers direct messages only, and the home channel can be the ID of one |
 | `agent_environment_hint` | Text added to its instructions in every chat: what is in its sandbox and which files to read when. A changed text reaches a chat after `/new` |
+| `agent_soul` | The bot's `SOUL.md`, who it is and how it speaks, in place of the one Hermes brings; the words on its memory follow it. A deploy writes it again, so a change from a chat does not stay |
 | `agent_model_aliases: {big: {provider: openrouter, model: example/model-1}}` | `/model big` switches a chat to that model. A small local model misspells a long model name when it tells a person the command |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
@@ -103,6 +104,7 @@ private repository's `main`.
           mount: /work                        # where commands find the kept folder
           data_repo: example/tool-data        # its files; Actions should be off there
           memory_mib: 2048                    # all sandboxes together, and the most one may take
+          skills: /opt/tool/skills            # optional: a folder of the image with one folder and SKILL.md for each skill
 ```
 
 - **What it can reach:** public addresses the VM itself may reach, and port 53 of the resolver. Not the VM, the LAN, the tailnet, another
@@ -115,6 +117,9 @@ private repository's `main`.
   makes new ones, and the old deploy keys must then be deleted.
 - **The build** gets the commit's files and no key. A `RUN` step has Docker's default network, which the bot's rule does not cover: give each step
   that needs none `--network=none`.
+- **Its skills** (`skills`) are copied on each deploy to `skills/tool` in the bot's home, named after the repository, and are not listed in
+  `agent_skills`. They are root's: the bot loads them and cannot change them. They come from the same commit as the image, so a skill may name
+  a line of a file in it.
 - **The folder** is `/opt/helperbot-data/files`. `helperbot-data.service` commits what the bot changed to the repository's `main` and brings in what
   others pushed there, every ten minutes and before the bot starts. It never forces a push. Names that begin with a dot, links and empty
   folders stay on the VM. A file may have 20 MB. Repositories with SHA-256 names do not work.

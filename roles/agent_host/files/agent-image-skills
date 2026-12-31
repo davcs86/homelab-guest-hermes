@@ -1,0 +1,20 @@
+#!/bin/bash
+# agent-image-skills <image> <folder in it> <folder in the bot's home>: makes the second the same as the first, and says "changed" if it did.
+# The copy belongs to root, who runs this: the bot reads these skills and cannot write them.
+set -euo pipefail
+image=$1 from=$2 to=$3
+mkdir -p "$(dirname "$to")"
+tmp=$(mktemp -d "$(dirname "$(dirname "$to")")/.image-skills.XXXXXX")
+box=$(docker create --network none "$image" true)
+trap 'docker rm "$box" >/dev/null; rm -rf "$tmp"' EXIT
+docker cp --quiet "$box:$from/." "$tmp/new"
+# One level of folders, a SKILL.md in each: what verify.yml and Hermes's index count on.
+[ -z "$(find "$tmp/new" -type l)" ] || { echo "$from holds a link" >&2; exit 1; }
+[ -n "$(find "$tmp/new" -mindepth 2 -maxdepth 2 -name SKILL.md)" ] || { echo "$from holds no skill" >&2; exit 1; }
+chown -R "$(id -u):$(id -g)" "$tmp/new"
+chmod -R u=rwX,go=rX "$tmp/new"
+if ! diff -rq "$tmp/new" "$to" >/dev/null 2>&1 || [ -n "$(find "$to" ! -uid "$(id -u)")" ]; then
+  rm -rf "$to"
+  mv "$tmp/new" "$to"
+  echo changed
+fi

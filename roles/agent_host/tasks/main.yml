@@ -62,7 +62,10 @@
   ansible.builtin.assert:
     that:
       - agent_host_second | bool
-      - agent_host_sandbox | list | symmetric_difference(['repo', 'commit', 'dockerfile', 'mount', 'data_repo', 'memory_mib']) | length == 0
+      - >-
+        agent_host_sandbox | list | difference(['skills'])
+        | symmetric_difference(['repo', 'commit', 'dockerfile', 'mount', 'data_repo', 'memory_mib']) | length == 0
+      - agent_host_sandbox.skills | default('/skills') is match('^(/[A-Za-z0-9][A-Za-z0-9._-]*)+$')
       - agent_host_sandbox.repo | default('') is match('^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$')
       - agent_host_sandbox.data_repo | default('') is match('^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$')
       - agent_host_sandbox.commit | default('') is match('^[0-9a-f]{40}$')
@@ -73,8 +76,8 @@
       - agent_host_lan_resolver is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
     fail_msg: >-
       {{ inventory_hostname }}: agent_sandbox is for agent_second_bot only and needs repo and data_repo (<owner>/<name> on GitHub), commit
-      (40 characters), dockerfile (its path in repo), mount (a folder of its own, such as /work) and memory_mib; and beside it
-      agent_lan_resolver, the address of the VM's DNS server (docs/runbook.md)
+      (40 characters), dockerfile (its path in repo), mount (a folder of its own, such as /work), memory_mib and maybe
+      skills (a folder's path in the image); and beside it agent_lan_resolver, the address of the VM's DNS server (docs/runbook.md)
     quiet: true
   when: agent_host_sandbox | length > 0
 
