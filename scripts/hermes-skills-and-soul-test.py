@@ -81,14 +81,22 @@ case $1 in create) echo box;; cp) cp -R "{self.tmp}/image${{3#box:}}" "$4";; esa
 
 class Soul(unittest.TestCase):
     def test_one_of_the_two_tasks_writes_it(self):
-        own, theirs = (bot.task(n, "memory_plugin") for n in ("Hermes has the instance's SOUL.md, with the same words on its memory",
-                                                              "Hermes is told its memory is automatic"))
+        own, theirs = (bot.task(n, "soul") for n in ("Hermes has the instance's SOUL.md, with the same words on its memory if it has one",
+                                                     "Hermes is told its memory is automatic, or no longer"))
         for soul, runs in (("", theirs), ("You are Sam's helper.\n", own)):
             e = engine({"agent_soul": soul})
             self.assertEqual([bot.held(t["when"], e) for t in (own, theirs)], [[runs is own], [runs is theirs]])
         text = e.template(own["ansible.builtin.copy"]["content"])
         self.assertTrue(text.startswith("You are Sam's helper.\n\n<!-- BEGIN homelab: memory -->\n## Memory\n"), text[:200])
         self.assertTrue(text.endswith("facts about a person.\n<!-- END homelab: memory -->\n"), text[-200:])
+        e = engine({"agent_soul": soul, "agent_memory": "none"})
+        self.assertEqual(e.template(own["ansible.builtin.copy"]["content"]), "You are Sam's helper.\n")
+
+    def test_the_words_on_a_memory_go_with_it(self):
+        words = bot.task("Hermes is told its memory is automatic, or no longer", "soul")
+        for memory, state in (("honcho", "present"), ("none", "absent")):
+            e = engine({"agent_memory": memory})
+            self.assertEqual((bot.held(words["when"], e), e.template(words["ansible.builtin.blockinfile"]["state"])), ([True], state))
 
 
 CRON = '''

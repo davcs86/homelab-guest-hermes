@@ -68,34 +68,5 @@
   when: not ansible_check_mode
   changed_when: false
 
-# With its memory tool hidden the model otherwise goes looking for a place to store what it is told.
-# The family wording is the fourth tried on the 9B local model: looser ones put private facts on the shared board.
-- name: Hermes is told its memory is automatic
-  ansible.builtin.blockinfile:
-    path: "{{ agent_host_home }}/SOUL.md"
-    marker: "<!-- {mark} homelab: memory -->"
-    create: true
-    owner: "{{ agent_host_uid }}"
-    group: "{{ agent_host_uid }}"
-    mode: "0644"
-    block: "{{ agent_host_memory_soul }}"
-  when: agent_host_soul | length == 0
-  notify: Restart Hermes
-
-- name: Hermes has the instance's SOUL.md, with the same words on its memory
-  ansible.builtin.copy:
-    content: |
-      {{ agent_host_soul | trim }}
-
-      <!-- BEGIN homelab: memory -->
-      {{ agent_host_memory_soul | trim }}
-      <!-- END homelab: memory -->
-    dest: "{{ agent_host_home }}/SOUL.md"
-    owner: "{{ agent_host_uid }}"
-    group: "{{ agent_host_uid }}"
-    mode: "0644"
-  when: agent_host_soul | length > 0
-  notify: Restart Hermes
-
 - name: Restart Hermes with its memory now
   ansible.builtin.meta: flush_handlers

@@ -44,6 +44,7 @@
     agent_environment_hint: "{{ agent_second_bot.agent_environment_hint }}"
     agent_soul: "{{ agent_second_bot.agent_soul }}"
     agent_read_max_chars: "{{ agent_second_bot.agent_read_max_chars }}"
+    agent_visible_tools: "{{ agent_second_bot.agent_visible_tools }}"
     agent_jobs: "{{ agent_second_bot.agent_jobs }}"
     agent_model_aliases: "{{ agent_second_bot.agent_model_aliases }}"
     agent_browser: "{{ agent_second_bot.agent_browser }}"
@@ -51,8 +52,8 @@
     agent_memory_family: "{{ agent_second_bot.agent_memory_family }}"
     agent_sandbox: "{{ agent_second_bot.agent_sandbox }}"
     agent_lan_resolver: "{{ agent_second_bot.agent_lan_resolver }}"
-    # Not the map's to set: Honcho in a workspace of the bot's own, and no tool servers (the VM has one project of them).
-    agent_memory: honcho
+    agent_memory: "{{ agent_second_bot.agent_memory | default('honcho') }}"
+    # Not the map's to set: with Honcho a workspace of the bot's own, and no tool servers (the VM has one project of them).
     agent_tool_servers: []
     agent_container_memory_mib: {}
     agent_host_second: true
@@ -84,7 +85,7 @@
              'agent_discord_admins', 'agent_discord_auto_thread', 'agent_discord_free_response_channels', 'agent_discord_ignored_channels',
              'agent_discord_thread_require_mention', 'agent_memory_people', 'agent_memory_family', 'agent_sandbox', 'agent_lan_resolver',
              'agent_browser', 'agent_discord_allowed_channels', 'agent_environment_hint', 'agent_soul', 'agent_jobs',
-             'agent_read_max_chars', 'agent_model_aliases', 'agent_sends_nothing']) }}
+             'agent_read_max_chars', 'agent_model_aliases', 'agent_sends_nothing', 'agent_memory', 'agent_visible_tools']) }}
 
     # An older probe merges the bots' files: the first bot could be down under a verdict of ok. In a check the VM's play wrote nothing yet.
     - name: The VM's probe checks each bot by itself (else converge the VM with a newer homelab-proxmox)

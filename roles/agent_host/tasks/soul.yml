@@ -1,0 +1,25 @@
+---
+# With its memory tool hidden the model otherwise goes looking for a place to store what it is told.
+# The family wording is the fourth tried on the 9B local model: looser ones put private facts on the shared board.
+- name: Hermes is told its memory is automatic, or no longer
+  ansible.builtin.blockinfile:
+    path: "{{ agent_host_home }}/SOUL.md"
+    marker: "<!-- {mark} homelab: memory -->"
+    create: true
+    state: "{{ 'present' if agent_host_memory == 'honcho' else 'absent' }}"
+    owner: "{{ agent_host_uid }}"
+    group: "{{ agent_host_uid }}"
+    mode: "0644"
+    block: "{{ agent_host_memory_soul }}"
+  when: agent_host_soul | length == 0 and agent_host_memory != ''
+  notify: Restart Hermes
+
+- name: Hermes has the instance's SOUL.md, with the same words on its memory if it has one
+  ansible.builtin.copy:
+    content: "{{ agent_host_soul_file }}"
+    dest: "{{ agent_host_home }}/SOUL.md"
+    owner: "{{ agent_host_uid }}"
+    group: "{{ agent_host_uid }}"
+    mode: "0644"
+  when: agent_host_soul | length > 0
+  notify: Restart Hermes

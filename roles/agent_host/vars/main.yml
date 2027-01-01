@@ -105,6 +105,20 @@ agent_host_managed_memory:
     provider: honcho
     memory_enabled: "{{ agent_host_memory_family | bool }}"
     user_profile_enabled: false
+agent_host_managed_no_memory:
+  memory:
+    provider: ""
+    memory_enabled: false
+    user_profile_enabled: false
+# tools.tool_search.defer of Hermes 0.23.6, whole: a list in the settings takes the place of Hermes's own.
+agent_host_hidden_tools:
+  [computer_use, session_search, image_generate, todo_list, process_manage, cronjob_manage, browser_vault, text_to_speech,
+   manage_connections, drive_preview, gui_tour, desktop_preview, annotate_preview, manage_catalog, show_tip, desktop_project,
+   close_terminal, set_theme, read_terminal, read_window_below, focus_pane]
+agent_host_managed_visible_tools:
+  tools:
+    tool_search:
+      defer: "{{ agent_host_hidden_tools | difference(agent_host_visible_tools) }}"
 # Hermes's per-platform lists name a preset; a toolset it leaves off by default is added beside the preset.
 agent_host_managed_toolsets:
   platform_toolsets:
@@ -178,7 +192,8 @@ agent_host_managed_model_aliases:
   model_aliases: "{{ agent_host_model_aliases }}"
 agent_host_managed: >-
   {{ agent_host_managed_base
-     | combine(agent_host_managed_memory if agent_host_memory == 'honcho' else {})
+     | combine({'honcho': agent_host_managed_memory, 'none': agent_host_managed_no_memory}.get(agent_host_memory, {}))
+     | combine(agent_host_managed_visible_tools if agent_host_visible_tools else {})
      | combine(agent_host_managed_toolsets if agent_host_extra_toolsets | length > 0 else {})
      | combine(agent_host_managed_super_agent if agent_host_super_agent | bool else {}, recursive=true)
      | combine(agent_host_managed_local_model_only if agent_host_local_model_only | bool else {}, recursive=true)
@@ -218,6 +233,14 @@ agent_host_memory_plugin:
   observation:
     user: {observeMe: true, observeOthers: false}
     ai: {observeMe: false, observeOthers: false}
+agent_host_soul_file: |
+  {{ agent_host_soul | trim }}
+  {% if agent_host_memory == 'honcho' %}
+
+  <!-- BEGIN homelab: memory -->
+  {{ agent_host_memory_soul | trim }}
+  <!-- END homelab: memory -->
+  {% endif %}
 agent_host_memory_soul: |
   ## Memory
 

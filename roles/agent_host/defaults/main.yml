@@ -50,6 +50,8 @@ agent_host_jobs: "{{ agent_jobs | default(none) }}"
 # agent_read_max_chars (inventory): {file, command}, the most one file read and one command give the model; Hermes's own 100000 and 50000
 # are half of a small model's context.
 agent_host_read_max_chars: "{{ {'file': 100000, 'command': 50000} | combine(agent_read_max_chars | default({})) }}"
+# agent_visible_tools (inventory): of the tools Hermes hides behind a search (agent_host_hidden_tools), the ones its model sees at once.
+agent_host_visible_tools: "{{ agent_visible_tools | default([]) }}"
 # agent_soul (inventory): the bot's SOUL.md, who it is, in place of Hermes's own; the words on its memory follow it.
 agent_host_soul: "{{ agent_soul | default('') }}"
 # agent_model_aliases (inventory): {<short name>: {provider, model}}, for /model <short name>.
@@ -111,7 +113,8 @@ agent_host_local:
   provider: custom
   model: "{{ agent_model }}"
   base_url: "http://{{ agent_llm_host }}:{{ agent_host_llm_port }}/v1"
-# Memory. Inventory: agent_memory (honcho turns it on), agent_memory_host, agent_memory_workspace, agent_memory_people.
+# Memory. Inventory: agent_memory (honcho; none turns Hermes's own two files off too, which it has without the key), agent_memory_host,
+# agent_memory_workspace, agent_memory_people.
 # SOPS (the guest's file): <bot>_honcho_api_key. docs/runbook.md § Memory.
 agent_host_memory: "{{ agent_memory | default('') }}"
 agent_host_memory_port: 8000

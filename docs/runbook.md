@@ -33,9 +33,10 @@ Who may use it, where, and with what (all optional):
 | `agent_discord_allowed_channels` | The only channels it answers in, with their threads; the home channel must be one. It then answers no direct message: the plugin `files/bot-limits` drops them, for which Hermes has no setting |
 | `agent_discord_ignored_channels` | Channels it never answers in, mentioned or not: another bot's. `["*"]` is every channel: it then answers direct messages only, and the home channel can be the ID of one |
 | `agent_environment_hint` | Text added to its instructions in every chat: what is in its sandbox and which files to read when. A changed text reaches a chat after `/new` |
-| `agent_soul` | The bot's `SOUL.md`, who it is and how it speaks, in place of the one Hermes brings; the words on its memory follow it. A deploy writes it again, so a change from a chat does not stay |
+| `agent_soul` | The bot's `SOUL.md`, who it is and how it speaks, in place of the one Hermes brings; the words on Honcho, if it has that memory, follow it. A deploy writes it again, so a change from a chat does not stay |
 | `agent_jobs: [{name: digest, schedule: "0 7 * * *", timezone: <zone>, prompt: <what to do>, skills: [<skill>], deliver: discord}]` | The bot's scheduled jobs, all of them: a deploy adds, changes and removes. Without the key a deploy leaves the jobs the bot has; an empty list removes them. Each run is a chat of its own on the bot's own model, one at a time, and nobody is there to approve a command. `deliver` is `local` unless given: the answer stays in Hermes. Further keys: `failure_deliver`, `reasoning_effort`, `catch_up` |
 | `agent_read_max_chars: {file: 40000, command: 30000}` | The most characters one file read and one command give the model; the rest is cut, and the model is told so. Hermes's own 100,000 and 50,000 are half of a small model's context |
+| `agent_visible_tools: [session_search]` | Tools its model sees at once. Hermes hides some of its own behind a search of its tools (`agent_host_hidden_tools`), and a small model does not look there: asked about an earlier chat, it says there was none |
 | `agent_model_aliases: {big: {provider: openrouter, model: example/model-1}}` | `/model big` switches a chat to that model. A small local model misspells a long model name when it tells a person the command |
 | `agent_discord_admins` | User IDs, among the allowed ones, that may run every slash command and approve commands. The others get `/new`, `/stop`, `/help` and `/whoami`. Unset, everybody it answers may do everything |
 | `agent_local_model_only: true` | The plugin `files/local-model-only` ends a turn on any other model before a request is sent, and the container gets no OpenRouter key. Hermes's free Nous identity stays on: connected apps (a calendar) use it, and its models are refused like any other |
@@ -74,7 +75,8 @@ workspace. The play runs the role a second time for it. The map holds a `name` (
           - {name: alex, discord: "100000000000000001"}
 ```
 
-- Both use `agent_llm_host` and `agent_memory_host`. Memory is always Honcho, in the workspace `helperbot`; tool servers are the first bot's only.
+- Both use `agent_llm_host` and `agent_memory_host`. Memory is Honcho, in the workspace `helperbot`, unless the map has `agent_memory: none`; tool servers
+  are the first bot's only.
 - **Before the first deploy:** the probe of a `homelab-proxmox` release that checks each bot by itself; the workspace on the memory guest and
   its key (`homelab-proxmox` `docs/runbooks/memory-host.md`); in the guest's secrets `helperbot_discord_bot_token`,
   `helperbot_honcho_api_key` and, without `agent_local_model_only`, `helperbot_openrouter_api_key`. The Discord token must not be the first bot's.
@@ -175,6 +177,9 @@ The token is kept in Hermes's home on the VM (`/opt/data/mcp-tokens/`, in the da
 (`homelab-proxmox` `docs/runbooks/memory-host.md`): `agent_memory_host` names that guest and `agent_memory_workspace` (`household` without it) one of
 its `memory_workspaces`. Hermes calls its API over the tailnet with that workspace's key.
 
+- **None.** `agent_memory: none` gives a bot no memory from chat to chat: no Honcho, and not Hermes's own `MEMORY.md` and `USER.md`, which it has
+  without the key. It still has its files and, with `agent_visible_tools: [session_search]`, a search of its earlier chats. What Honcho stored
+  stays on the memory guest, and `honcho` gives it back; what was said in between is not in it.
 - **People.** `agent_memory_people` is a list of `{name, discord}`: a message from that Discord ID lands in that
   name's memory. An ID not listed gets a peer named `unmapped-<id>`. A name is never renamed: delete and re-add.
 - **The key** is `hermes_honcho_api_key` in the VM's secrets file: printed on the memory guest by `memory-key`, good
