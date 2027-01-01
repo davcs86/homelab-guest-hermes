@@ -118,7 +118,8 @@ agent_host_hidden_tools:
 agent_host_managed_visible_tools:
   tools:
     tool_search:
-      defer: "{{ agent_host_hidden_tools | difference(agent_host_visible_tools) }}"
+      # In the list's own order: `difference` changes it from run to run, and each deploy would restart the bot.
+      defer: "{{ agent_host_hidden_tools | reject('in', agent_host_visible_tools) | list }}"
 # Hermes's per-platform lists name a preset; a toolset it leaves off by default is added beside the preset.
 agent_host_managed_toolsets:
   platform_toolsets:

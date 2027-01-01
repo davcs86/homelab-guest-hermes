@@ -336,7 +336,7 @@ class WithoutMemory(unittest.TestCase):
         plain, own = (yaml.safe_load(files(self.bot(**c), True)["/etc/helperbot-managed/config.yaml"]) for c in ({}, {"agent_visible_tools": ["session_search"]}))
         hidden = own.pop("tools")["tool_search"]["defer"]
         self.assertEqual(own, plain)
-        self.assertEqual(sorted([*hidden, "session_search"]), sorted(load("roles/agent_host/vars/main.yml")["agent_host_hidden_tools"]))
+        self.assertEqual(hidden, [t for t in load("roles/agent_host/vars/main.yml")["agent_host_hidden_tools"] if t != "session_search"])
 
 
 class Sandbox(unittest.TestCase):
