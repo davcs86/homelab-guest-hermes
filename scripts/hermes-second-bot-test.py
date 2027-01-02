@@ -94,11 +94,11 @@ class Settings(unittest.TestCase):
         self.assertEqual(read - set(SECOND_PLAY["vars"]), others)
 
     def test_what_the_map_may_hold_is_what_the_play_takes_from_it(self):
-        taken = {k for k, v in SECOND_PLAY["vars"].items() if v == "{{ agent_second_bot.%s }}" % k}
+        taken = {k for k, v in SECOND_PLAY["vars"].items() if str(v).startswith("{{ agent_second_bot.%s " % k)}
         everything = {"agent_second_bot": {**MAP, **{k: 1 for k in taken}}}
         self.assertEqual(self.refused({**HOST, **everything}), [])
         self.assertTrue(taken >= set(MAP) - {"name"})
-        fixed = {"agent_memory", "agent_tool_servers", "agent_container_memory_mib"}
+        fixed = {"agent_tool_servers", "agent_container_memory_mib"}
         self.assertEqual({k for k in SECOND_PLAY["vars"] if not k.startswith("agent_host_")}, taken | fixed)
 
     def refused(self, host, **secrets):
@@ -302,6 +302,43 @@ class DirectMessagesAndHint(unittest.TestCase):
             self.assertIn(f"HERMES_WRITE_SAFE_ROOT={roots}", env.splitlines())
 
 
+class WithoutMemory(unittest.TestCase):
+    """agent_memory none: no Honcho, and not the two files Hermes remembers in when nothing is said."""
+    def bot(self, **change):
+        return {**HOST, "agent_second_bot": {**MAP, **SANDBOX, **change}}
+
+    def test_nothing_of_honcho_is_left_in_its_files(self):
+        # files() renders the task that writes honcho.json whether or not it runs.
+        own = {p: t for p, t in files(self.bot(agent_memory="none"), True).items() if not p.endswith("/honcho.json")}
+        self.assertEqual([p for p, t in own.items() if "honcho" in t.lower() or "memory_api" in t or FOUND["_agent_memory_ip"] in t], [])
+        self.assertEqual(yaml.safe_load(own["/etc/helperbot-managed/config.yaml"])["memory"],
+                         {"provider": "", "memory_enabled": False, "user_profile_enabled": False})
+        self.assertEqual(files(self.bot(agent_memory="none")), files(WITH_SECOND))
+
+    def test_each_kind_of_memory_runs_its_own_tasks(self):
+        steps = [task(n, "main")["when"] for n in ("Hermes's memory", "Hermes's memory plugin", "A bot without a memory")]
+        for change, runs in (({}, [True, True, False]), ({"agent_memory": "honcho"}, [True, True, False]), ({"agent_memory": "none"}, [False, False, True])):
+            self.assertEqual([held(w, templar(self.bot(**change), True))[0] for w in steps], runs, change)
+
+    def test_the_network_check_asks_for_a_memory_it_has(self):
+        argv = task("The network of the bot's commands reaches the internet and neither the model nor the memory")["ansible.builtin.command"]["argv"]
+        for memory, asked in (("honcho", ["100.64.0.9:11434", "100.64.0.12:8000"]), ("none", ["100.64.0.9:11434"])):
+            words = templar(self.bot(agent_memory=memory), True).template(argv)
+            self.assertEqual(words[words.index("-") + 1:], asked)
+
+    def test_what_is_refused(self):
+        check = task("The inventory and the guest's secrets hold what Hermes needs", "main")["ansible.builtin.assert"]["that"]
+        for change, good in (({"agent_memory": "none"}, True), ({"agent_memory": "off"}, False), ({"agent_visible_tools": ["session_search"]}, True),
+                             ({"agent_visible_tools": ["sesion_search"]}, False)):
+            self.assertEqual(all(held(check, templar(self.bot(**change), True))), good, change)
+
+    def test_a_visible_tool_leaves_the_others_hidden(self):
+        plain, own = (yaml.safe_load(files(self.bot(**c), True)["/etc/helperbot-managed/config.yaml"]) for c in ({}, {"agent_visible_tools": ["session_search"]}))
+        hidden = own.pop("tools")["tool_search"]["defer"]
+        self.assertEqual(own, plain)
+        self.assertEqual(hidden, [t for t in load("roles/agent_host/vars/main.yml")["agent_host_hidden_tools"] if t != "session_search"])
+
+
 class Sandbox(unittest.TestCase):
     maxDiff = None
     host = {**HOST, "agent_second_bot": {**MAP, **SANDBOX}}
@@ -358,11 +395,14 @@ class Sandbox(unittest.TestCase):
                 self.assertTrue(self.refused(drop=(key,)))
         for key, value in (("repo", "https://github.com/example/tool"), ("commit", "main"), ("commit", "0" * 39), ("dockerfile", "../Dockerfile"),
                            ("dockerfile", "/etc/passwd"), ("mount", "work"), ("mount", "/root"), ("mount", "/opt"), ("mount", "/work:rw"),
-                           ("data_repo", "example/tool data"), ("memory_mib", 0), ("memory_mib", "2g"), ("network", "host")):
+                           ("data_repo", "example/tool data"), ("memory_mib", 0), ("memory_mib", "2g"), ("network", "host"),
+                           ("skills", "homelab/skills"), ("skills", "/opt/../etc"), ("skills", "")):
             with self.subTest((key, value)):
                 self.assertTrue(self.refused(**{key: value}))
         check = task("A sandbox of the instance's own is a second bot's and is described in full", "main")
         self.assertEqual(held(check["when"], templar(WITH_SECOND, True)), [False])
+
+        self.assertFalse(self.refused(skills="/opt/tool/skills"))
 
     def test_an_old_probe_is_refused(self):
         look = next(t for t in SECOND_PLAY["pre_tasks"] if "watches the sandbox" in t["name"])

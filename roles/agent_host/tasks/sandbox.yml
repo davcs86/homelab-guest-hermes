@@ -158,6 +158,23 @@
           - "To {{ agent_host_sandbox.data_repo }}, with write access: {{ _agent_public_keys.stdout_lines[1] }}"
           - "If it was the data: journalctl -u {{ agent_host_container }}-data (docs/runbook.md)"
 
+- name: The program that takes the image's skills
+  ansible.builtin.copy:
+    src: agent-image-skills
+    dest: /usr/local/sbin/agent-image-skills
+    owner: root
+    group: root
+    mode: "0755"
+  when: agent_host_image_skills | length > 0
+
+- name: The skills the image brings
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/agent-image-skills, "{{ agent_host_sandbox_image }}", "{{ agent_host_sandbox.skills }}", "{{ agent_host_image_skills }}"]
+  register: _agent_image_skills
+  changed_when: _agent_image_skills.stdout == 'changed'
+  when: agent_host_image_skills | length > 0 and not ansible_check_mode
+  notify: Restart Hermes
+
 - name: The sync runs every ten minutes
   ansible.builtin.systemd_service:
     name: "{{ agent_host_container }}-data.timer"

@@ -134,9 +134,10 @@
 # Both guests answer the VM, so silence here is the rule's work.
 - name: The network of the bot's commands reaches the internet and neither the model nor the memory
   ansible.builtin.command:
-    argv: [docker, run, --rm, -i, "--network={{ agent_host_container }}-sandbox", "--dns={{ agent_host_lan_resolver }}",
-           --entrypoint, /opt/hermes/.venv/bin/python, "{{ agent_host_image }}", "-", "{{ _agent_llm.stdout | trim }}:{{ agent_host_llm_port }}",
-           "{{ _agent_memory_ip }}:{{ agent_host_memory_port }}"]
+    argv: >-
+      {{ ['docker', 'run', '--rm', '-i', '--network=' ~ agent_host_container ~ '-sandbox', '--dns=' ~ agent_host_lan_resolver,
+          '--entrypoint', '/opt/hermes/.venv/bin/python', agent_host_image, '-', _agent_llm.stdout | trim ~ ':' ~ agent_host_llm_port]
+         + ([_agent_memory_ip ~ ':' ~ agent_host_memory_port] if agent_host_memory == 'honcho' else []) }}
     stdin: |
       import socket, sys
       def answers(address):
@@ -199,14 +200,15 @@
     depth: 3
   register: _agent_skills
 
-- name: Every skill is Hermes's own essential one or one the inventory lists
+- name: Every skill is Hermes's own essential one, one of the sandbox's image or one the inventory lists
   ansible.builtin.assert:
     that: _extra | length == 0
     fail_msg: "{{ inventory_hostname }} holds skills the inventory's agent_skills does not list: {{ _extra | join(', ') }}"
     quiet: true
   vars:
     _extra: >-
-      {{ _agent_skills.files | default([]) | map(attribute='path') | map('dirname') | map('basename')
+      {{ _agent_skills.files | default([]) | map(attribute='path')
+         | reject('match', (agent_host_image_skills or '/nowhere') ~ '/') | map('dirname') | map('basename')
          | difference(['hermes-agent'] + (agent_skills | default([]))) | list }}
 
 # With a second bot only its run looks: until that run has written its file, the probe says probe-config.
